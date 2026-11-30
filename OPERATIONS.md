@@ -64,6 +64,37 @@ export GOOGLE_CLOUD_LOCATION=global        # gemini-4-* is only served from 'glo
 export GOOGLE_APPLICATION_CREDENTIALS=/home/pi/.config/gcloud-adc.json
 ```
 
+`~/.config/p600/env.sh` also exports, for the worker:
+
+```bash
+export OPENROUTER_API_KEY="$(cat /home/pi/.config/p600/openrouter.key)"   # used by `deepseek`
+export DEEPSEEK_MODEL="deepseek/deepseek-v4.1-flash"
+```
+
+`agy` inherits this environment, so any shell command it runs (and therefore `deepseek`) sees the
+same credentials.
+
+### Headless tool permissions (important)
+
+In `--print` / headless mode `agy` cannot prompt for permission, so **every tool call is
+auto-denied unless a rule allows it**. The rules live in
+`~/.gemini/antigravity-cli/settings.json` — *not* `~/.config/antigravity/`. Rules use
+`action(target)` syntax and match by **prefix**; a trailing ` *` does **not** work, use
+`command(git)`, not `command(git *)`.
+
+Current allow-list: `adb`, `heimdall`, `git`, `ls`, `cat`, `head`, `tail`, `grep`, `echo`,
+`deepseek`, `python3`, `bash`, `dd`, `./scripts`. Denied: `rm -rf`, `mkfs`, `fastboot`.
+`trustedWorkspaces` is set to `/home/pi/p600-port`.
+
+Without this file you get:
+
+```
+jetski: no output produced — a tool required the "command" permission that headless mode
+cannot prompt for, so it was auto-denied
+```
+
+`--dangerously-skip-permissions` also works but grants everything; prefer the allow-list.
+
 ### Why ADC and not a service-account key
 
 Service-account key creation is blocked by an org policy
