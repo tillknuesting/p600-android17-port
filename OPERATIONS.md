@@ -76,12 +76,13 @@ It carries the `cloud-platform` scope and bills to the same GCP project.
 
 ## 4. Known limitations (verified, not guesses)
 
-1. **Trial billing gates the good models.** Raw Vertex calls to `gemini-4-neon`,
-   `gemini-3.8-flash`, `gemini-3.7-flash` succeed with `thinkingLevel: low` for short prompts, but
-   any *substantive* request returns
-   `403 Access requires an eligible paid billing account in a supported region`.
-   Both `gemini` and `agy` hit this. **Real orchestrator work needs the GCP project upgraded to a
-   paid billing account.**
+1. ~~Trial billing gates the good models.~~ **RESOLVED.** Free-trial billing accounts are limited
+   to one linked project and refuse `gemini-4-*` with
+   `403 Access requires an eligible paid billing account in a supported region`. After the account
+   was upgraded (payment method added and credit topped up) both `gemini-4-neon` and
+   `gemini-3.8-flash` return `200` at the `global` endpoint, and `agy --print` works normally on
+   the Pi. Note the propagation lag: the console reported success ~10 minutes before the API gate
+   actually lifted — re-probe rather than trusting the message.
 2. **OpenRouter key expiry.** The key used during development expired (401 `API key expired`).
    `deepseek` needs a fresh one written to `~/.config/p600/openrouter.key`.
 3. `gemini-4-pro` / `gemini-3-pro` are **not** published to this project (404).
