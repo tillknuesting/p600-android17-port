@@ -7,6 +7,8 @@ Port of **LineageOS 24.0 / Android 17** to the 2013 Samsung Galaxy Note 10.1 (20
 > `boot.img` and `system.img` build and flash; the kernel runs Android 17's `init`,
 > which dies with `exit(127)` in first-stage setup on a kernel that has no `devtmpfs`.
 
+Operating setup (machines, agent harnesses, credential locations): **[OPERATIONS.md](OPERATIONS.md)**
+
 Read **[HANDOFF.md](HANDOFF.md)** first — it contains the full evidence chain, every change made,
 the techniques that work on this hardware, and the ranked next steps.
 
@@ -14,6 +16,7 @@ the techniques that work on this hardware, and the ranked next steps.
 
 ```
 HANDOFF.md          full technical handoff: evidence, changes, next steps
+OPERATIONS.md       how the work is driven: Pi host, Antigravity CLI, DeepSeek worker, credentials
 FIXES.md            the 35 fixes as a numbered list, grouped by layer
 device-tree/        modified device-tree files (copied verbatim from the build tree)
 init-patches/       modified AOSP files (init, libprocessgroup, vold, netbpfload, cgroups.json)
