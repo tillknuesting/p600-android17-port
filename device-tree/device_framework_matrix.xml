@@ -1,0 +1,6 @@
+<compatibility-matrix version="2.0" type="framework">
+    <!-- [port] Original file was malformed XML (a <hal> opened before a
+         comment, its closing tag inside it) and declared only
+         vendor.lineage.livedisplay@2.0 and vendor.lineage.touch@1.0,
+         neither of which exists in Android 17. Empty matrix is correct. -->
+</compatibility-matrix>
