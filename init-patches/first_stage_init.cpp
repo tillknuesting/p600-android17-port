@@ -354,6 +354,7 @@ static void PortMark(int slot, const char* msg) {
     if (lseek(fd, off, SEEK_SET) < 0) return;
     ssize_t n = write(fd, msg, strlen(msg));
     (void)n;
+    fsync(fd);
 }
 
 
@@ -366,13 +367,14 @@ static void PortKmsg(const char* msg) {
     static int slot = 32;
     if (cache_fd == -2) {
         mknod("/dev/portcache", S_IFBLK | 0600, makedev(259, 11));
-        cache_fd = open("/dev/portcache", O_WRONLY);
+        cache_fd = open("/dev/portcache", O_WRONLY | O_SYNC);
     }
     if (cache_fd >= 0) {
         off_t off = static_cast<off_t>(slot++) * 64;
         if (lseek(cache_fd, off, SEEK_SET) >= 0) {
             ssize_t w = write(cache_fd, msg, strlen(msg));
             (void)w;
+            fsync(cache_fd);
         }
     }
     int fd = open("/dev/kmsg", O_WRONLY);
@@ -387,6 +389,23 @@ static void PortKmsg(const char* msg) {
 }
 
 int FirstStageMain(int argc, char** argv) {
+    {
+        static constexpr char kE1Msg[64] =
+                "E1-MAIN: FirstStageMain() entered before mounts\n";
+        int e1_fd = open("/dev/portcache", O_WRONLY | O_SYNC);
+        if (e1_fd >= 0) {
+            if (lseek(e1_fd, 9 * 64, SEEK_SET) == 9 * 64) {
+                ssize_t w = write(e1_fd, kE1Msg, sizeof(kE1Msg));
+                (void)w;
+            }
+            fsync(e1_fd);
+            close(e1_fd);
+        }
+        static constexpr char kE1Kmsg[] =
+                "<0>PORTK: E0 FirstStageMain entered before mounts\n";
+        ssize_t kw = write(STDERR_FILENO, kE1Kmsg, sizeof(kE1Kmsg) - 1);
+        (void)kw;
+    }
     boot_clock::time_point start_time = boot_clock::now();
 
     std::vector<std::pair<std::string, int>> errors;
@@ -480,9 +499,11 @@ int FirstStageMain(int argc, char** argv) {
     InitKernelLogging(argv);    PortKmsg("<0>PORTK: P3 InitKernelLogging returning\n");
 
 
-    if (!errors.empty()) {    PortKmsg("<0>PORTK: P4 checked early errors\n");
+    if (!errors.empty()) {    PortKmsg("<0>PORTK: P4 early errors!\n");
 
         for (const auto& [error_string, error_errno] : errors) {
+            std::string em = "<0>PORTK: ERR " + error_string + " e=" + std::to_string(error_errno) + "\n";
+            PortKmsg(em.c_str());
             LOG(ERROR) << error_string << " " << strerror(error_errno);
         }
         LOG(FATAL) << "Init encountered errors starting first stage, aborting";
@@ -606,6 +627,7 @@ int FirstStageMain(int argc, char** argv) {
             fsm = CreateFirstStageMount(cmdline);
         }
         if (!fsm) {
+            PortMark(4, "E0: CreateFirstStageMount nullptr\n");
             LOG(FATAL) << "FirstStageMount not available";
         }
 

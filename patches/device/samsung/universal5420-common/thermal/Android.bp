@@ -1,0 +1,19 @@
+cc_binary {
+    name: "android.hardware.thermal-service.exynos5420",
+    relative_install_path: "hw",
+    vendor: true,
+    init_rc: ["android.hardware.thermal-service.exynos5420.rc"],
+    vintf_fragments: ["android.hardware.thermal-service.exynos5420.xml"],
+    stl: "c++_static",
+    static_libs: [
+        "android.hardware.thermal-V3-ndk",
+        "libbase",
+    ],
+    shared_libs: [
+        "libbinder_ndk",
+        "liblog",
+    ],
+    srcs: [
+        "ExynosThermal.cpp",
+    ],
+}

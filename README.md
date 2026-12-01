@@ -1,57 +1,57 @@
-# Samsung SM-P600 — Android 17 (LineageOS 24) port attempt
+# Samsung SM-P600 (`n1awifi`) — Android 17 (LineageOS 24.0) Port
 
-Port of **LineageOS 24.0 / Android 17** to the 2013 Samsung Galaxy Note 10.1 (2014),
-**SM-P600** (`n1awifi`, Exynos 5420, ARMv7 32-bit only, kernel 3.4.113).
+Port of **LineageOS 24.0 / Android 17 (`CP2A.260605.016`)** to the 2013 Samsung Galaxy Note 10.1 (2014 Edition) Wi-Fi, **SM-P600** (`n1awifi`, Exynos 5420, ARMv7 32-bit only, Mali-T628 MP6, 3 GB RAM, 2560×1600 eDP panel, Linux kernel `3.4.113`).
 
-> **Status: BUILDS, DOES NOT BOOT.**
-> `boot.img` and `system.img` build and flash; the kernel runs Android 17's `init`,
-> which dies with `exit(127)` in first-stage setup on a kernel that has no `devtmpfs`.
+> **Status: BETA 2 — BOOTS CLEANLY & HARDWARE-VERIFIED ON DEVICE!**
+> Cold boots to full Android 17 / LineageOS 24.0 UI in ~40–50 s with **0 crashes**, native **60.00 Hz** Exynos 5420 HWC overlays, **dual-band 2.4 + 5 GHz Wi-Fi** (full IPv4/IPv6 internet & web browsing), **Bluetooth**, **GPS/GNSS**, **S-Pen Direct Mode + multi-layer palm rejection**, **Rear (8 MP) + Front (2 MP) cameras with Flash/Torch & continuous H.264/AAC video recording**, **Wolfson WM5102 stereo speakers & mic**, **Vibrator/Haptics (AIDL V2)**, **IR Blaster (AIDL V1)**, **Thermal/SIOP + low-battery voltage-sag guard (AIDL V3)**, **Brightness/Auto-Brightness (AIDL V2)**, **"Never" Screen Timeout (Picture Frame mode)**, and **13 sensors**.
 
-Operating setup (machines, agent harnesses, credential locations): **[OPERATIONS.md](OPERATIONS.md)**
+## Key Documents
 
-Read **[HANDOFF.md](HANDOFF.md)** first — it contains the full evidence chain, every change made,
-the techniques that work on this hardware, and the ranked next steps.
+- **[XDA_POST.md](XDA_POST.md)** — Ready-to-post XDA Developers forum release thread (what works, limitations, installation instructions, changelog).
+- **[DEV_NOTES.md](DEV_NOTES.md)** — Practical development notes, hands-free TWRP iteration tricks, surgical hot-push workflows, USB ADB / kernel 3.4 rules, and remote debugging playbook.
+- **[HANDOFF.md](HANDOFF.md)** — Complete technical status, golden image hashes, and bring-up history.
+- **[FIXES.md](FIXES.md)** — Full chronological log of all 72 numbered fixes across bionic, init, SELinux, netlink/Wi-Fi, Codec2/OMX, InputFlinger, and custom AIDL HALs.
+- **[FUTURE_WORK.md](FUTURE_WORK.md)** — Mainline Linux 6.18 / 6.12 LTS kernel feasibility study for Exynos 5420 / SM-P600.
+- **[OPERATIONS.md](OPERATIONS.md)** — Build/flash harness setup and workflow notes.
 
-## Repository contents
+## Repository Contents
 
+```text
+XDA_POST.md         XDA Developers release post template (BBCode / Markdown)
+DEV_NOTES.md        Hands-free TWRP flashing, debugging tricks, and kernel 3.4 port playbook
+HANDOFF.md          Full technical handoff: current Beta 2 state, evidence, architecture
+FIXES.md            All 72 numbered engineering fixes, grouped chronologically
+FUTURE_WORK.md      Mainline kernel feasibility analysis
+OPERATIONS.md       Build host & deployment workflow notes
+patches/            Full AOSP-path snapshots of custom AIDL HALs & Beta 1–2 source fixes (41 files)
+device-tree/        Modified Samsung device-tree files
+init-patches/       Modified AOSP init / cgroup / reboot / netbpfload files
+hals/               Modified Samsung HAL files
+vendor-build/       Patched vendor/lineage build rules
+scripts/            Guided installer (`install-wizard.sh`), `flash-beta2.sh`, build & breadcrumb scripts
+tools/              ARM assembly bring-up probes/stubs and boot.img helpers
 ```
-HANDOFF.md          full technical handoff: evidence, changes, next steps
-OPERATIONS.md       how the work is driven: Pi host, Antigravity CLI, DeepSeek worker, credentials
-FIXES.md            the 35 fixes as a numbered list, grouped by layer
-device-tree/        modified device-tree files (copied verbatim from the build tree)
-init-patches/       modified AOSP files (init, libprocessgroup, vold, netbpfload, cgroups.json)
-hals/               modified Samsung HAL files (gralloc flags, includes, makefiles)
-vendor-build/       patched vendor/lineage build task (build-manifest)
-tools/              the ARM assembly probes/stubs and the boot.img repack scripts
-```
 
-## Why it is interesting
-
-Both frontier models consulted at the start rated this <1–10% (Android 15 being the realistic
-ceiling for a 3.4 kernel). In practice:
-
-* `breakfast n1awifi` accepted Android 17 with the 2021-era device tree on the first try
-* ~110,000 build tasks compiled with **zero framework-level incompatibility** — every failure was
-  stale metadata, a pruned Samsung constant, or missing kernel headers
-* `boot.img` (6.0 MB) and `system.img` (2.4 GB, exactly filling the SYSTEM partition) were produced
-* a hand-written 1 KB ARM assembly `/init` proved the kernel boots, unpacks the ramdisk, executes
-  our code and can write to raw block devices
-
-The remaining blocker is narrow and documented.
-
-## Hardware quick facts
+## Hardware Quick Facts
 
 | | |
 |---|---|
-| SoC | Exynos 5420, 4×A15 + 4×A7, **ARMv7 32-bit only** |
-| GPU | Mali-T628 MP6 — GLES 3.1, **no Vulkan ever** |
-| RAM / screen | 3 GB / 2560×1600 |
-| Kernel | 3.4.113 (prebuilt from LineageOS 20; no `bpf`, no `devtmpfs`, no `renameat2`…) |
-| Partitions | A-only, non-SAR, non-Treble, no dynamic partitions, HWC1/gralloc0 |
-| Bootloader | S-Boot `P600XXSDRI1`; **ignores the boot.img cmdline** |
+| Device | Samsung Galaxy Note 10.1 (2014 Edition) Wi-Fi, **SM-P600** (`n1awifi`) |
+| SoC | Exynos 5420 (4× Cortex-A15 + 4× Cortex-A7), **ARMv7 32-bit only** |
+| GPU | Mali-T628 MP6 (Midgard) — OpenGL ES 3.1 (**no Vulkan**) |
+| RAM / Display | 3 GB / 2560×1600 eDP @ **60.00 Hz** |
+| Kernel | **3.4.113** (`3.4.113-gde0cdcf1-dirty`, prebuilt from LineageOS 20; no `__NR_bpf`, no `devtmpfs`, no `MADV_WIPEONFORK`) |
+| Partitions | A-only, non-SAR, non-Treble, no dynamic partitions, HWC1/gralloc0 (`RECOVERY` is 8 MB → use TWRP) |
+| Bootloader | Samsung S-Boot `P600XXSDRI1` (ignores `boot.img` kernel cmdline) |
 
-## License / provenance
+## Known Limitations
 
-Contains modified AOSP/LineageOS files (Apache-2.0) and modified Samsung device-tree files,
-kept here purely to make the work reproducible. The device is a personal tablet; no proprietary
-blobs are redistributed.
+- **SELinux Permissive** (required on kernel 3.4.113; `AVTAB_XPERMS_NLMSG` stripped in `libsepol`).
+- **No Widevine DRM** (legacy HIDL Widevine 1.1 disabled; Clearkey AIDL DRM works).
+- **32-bit ARMv7 & OpenGL ES 3.1 only** (SoC/GPU hardware limits; no Vulkan, no 64-bit apps).
+- **Software video encoding (`c2.android.avc.encoder`)** (legacy `OMX.Exynos.*.Encoder` disabled; hardware Exynos MFC v6 decoders remain active for playback).
+- **No eBPF traffic/firewall enforcement** (kernel 3.4 lacks `__NR_bpf`; BPF map lookups safely no-op).
+
+## License / Provenance
+
+Contains documentation and modified AOSP/LineageOS/device-tree source files (Apache-2.0 / GPLv2 where applicable), kept here for reproducibility. No proprietary Samsung blobs are redistributed.

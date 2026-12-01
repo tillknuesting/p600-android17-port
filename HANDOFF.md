@@ -1,10 +1,56 @@
 # Samsung SM-P600 (`n1awifi`) — Android 17 port — HANDOFF
 
-**Status: BUILDS, DOES NOT BOOT.**
-LineageOS 24.0 (Android 17) images build cleanly and are flashed to the device.
-The kernel boots, unpacks the initramfs and executes Android 17's `init` as PID 1 —
-which then dies with `exit(127)` during early first-stage setup, before it can log.
-Everything below is verified evidence, not speculation.
+**Status: BOOTS CLEANLY TO FULL ANDROID 17 / LINEAGEOS 24.0 BETA 2 UI (`sys.boot_completed=1`, 60 Hz Exynos 5420 HWC overlays, Dual-Band 2.4 + 5 GHz Wi-Fi with full IPv4/IPv6 Internet, Bluetooth, GPS/GNSS, Rear + Front Cameras & Continuous Video Recording with 1:1 Aspect Ratio + Gallery Persistence, Vibrator/Haptics AIDL V2, IR Blaster, Wolfson WM5102 Stereo Audio + Mic, S-Pen Direct Mode + Multi-Layer Palm Rejection, AIDL V3 Thermal HAL + Low-Voltage Sag Guard, "Never" Screen Timeout / Picture Frame Mode, Brightness + Auto-Brightness, 13 Sensors, 0 crashes).**
+LineageOS 24.0 (Android 17, `CP2A.260605.016`) runs persistently on a clean, watchdog-free `boot.img` and reproducible single-flash Beta 2 `system.img` (`BOARD_EXT4_SHARE_DUP_BLOCKS := false`, `e2fsck` 0 errors) with all hardware, kernel-3.4 compatibility, thermal/voltage-sag, S-Pen, camera/video, and UI fixes baked into the VM source tree.
+
+### Current Working State (Run 40 / Final Beta 2 — LIVE VERIFIED ON HARDWARE 2026-12-01)
+- **Live Boot & Stability:** Boots cleanly to Android `17` / LineageOS `24.0-20261201-UNOFFICIAL-n1awifi` (`CP2A.260605.016`) in **~40–60 s**, **0 crashes**, **0 tombstones**, **60.00 Hz** native Exynos 5420 HWC overlays, clean ext4 (`e2fsck` 0 errors), **`LineageSetupWizard` v17** included for clean installs, and all Beta 1 + Beta 2 fixes permanently baked into the VM source tree.
+- **Newly Live-Verified in Beta 2 (Runs 39–40):**
+  - **Browser / Active-TCP Soft-Reboot Fix (`BpfNetMapsUtils.java`, `BpfNetMaps.java`, `com.android.tethering.apex`):** Null-guarded all 9 unguarded eBPF map `.val` dereferences for kernel 3.4 (no `__NR_bpf`), eliminating the deterministic `NullPointerException` in `TcpSocketTracker.pollSocketsInfo()` → `com.android.networkstack.process` crash → `system_server` `Lost network stack` soft reboot. Verified live: Jelly Browser (`org.lineageos.jelly`) + isolated WebView renderer (`u0_i9000`) loaded `https://example.com` and Wikipedia over 5 GHz Wi-Fi (`5500 MHz`, `390 Mbps`) with unchanged `system_server`/`networkstack` PIDs and **0 crashes**.
+  - **Dual-Band Wi-Fi (2.4 GHz + 5 GHz) & Full DHCP/Internet (`com.android.wifi.apex`, `com.android.tethering.apex`, `NetworkStack.apk`):** Fixed `Nl80211Native.setupInterfaceForClientMode()` ordering (bring `wlan0` up + clear wiphy cache before querying wiphy so `bcmdhd` loads firmware and exposes 5 GHz Ch 36–165), omitted zero `NL80211_ATTR_SCAN_FLAGS` in `Nl80211Utils.triggerScan()`, enabled `config_wifi5ghzSupport=true` in `ServiceWifiResources`, made `IFA_FLAGS` optional in `RtNetlinkAddressMessage.parse()`, and added `mInterfaceCtrl.setIPv4Address()` fallback in `IpClient.java` for kernel 3.4 `RTM_NEWADDR` `-EINVAL`. Verified live: `wifi_native_supported_sta_bands=3`, fresh 2.4 + 5 GHz scans (`0.288 s` age), auto-reconnected on **5 GHz (5500 MHz, -28 dBm, 263 Mbps)** with DHCP IPv4 + IPv6, `ping 1.1.1.1` (12.3 ms) and `ping google.com` (10.5 ms) at **0% loss**.
+  - **Wolfson `WM5102` Stereo Speakers Restored (`mixer_paths_0.xml`):** Bypassed uninitialized zero-coefficient `EQ1`/`EQ2` hardware blocks back to direct `AIF1RX1/2 → SPKOUTL/R` (`Speaker Digital Volume = 127 127`, `SPKOUTL/R Input 1 Volume = 40`), restoring audible stereo playback (`AudioOut_D` 48 kHz active, 0 `audio_route` errors) alongside already-verified mic capture.
+  - **Camera Video Preview 1:1 Aspect Ratio & Continuous Recording + Gallery Persistence (`ExynosAidlCameraProvider.cpp`, `media_codecs.xml`, `libsfplugin_ccodec.so`):** Added `computeAspectCrop()` in `ExynosAidlCameraProvider.cpp` eliminating the 25% horizontal squish in Video viewfinder (`1920×1080 → 1440×1080` fast 1:1 center-crop; visually confirmed symmetrical square tiles with Torch); disabled broken legacy `OMX.Exynos.*.Encoder` in `media_codecs.xml` (keeping hardware MFC `OMX.Exynos.*.Decoder`); patched `LinearOutputBuffers::wrap()` in `CCodecBuffers.cpp` to copy ION/BLOB linear encoder frames into normal heap `LocalLinearBuffer`s so kernel 3.4 FUSE/file `write()` never fails with `EFAULT` (`Bad address`). Live-verified **full 6.5-second Rear (`6460 ms`) AND Front (`6539 ms`) MP4 recordings** (`Encodings end successfully`, `is_pending=0`), visibly persisting alongside photos in Gallery (`org.lineageos.glimpse`).
+  - **Low-Battery / Low-Voltage Sag Guard (`ExynosThermal.cpp`):** Added stateful battery SOC + `voltage_now` guard with hysteresis (`SOC <= 15%` or `< 3550 mV` → `1300 MHz / 350 MHz`; `SOC <= 8%` or `< 3450 mV` → Cortex-A7 `650 MHz / 266 MHz`) to prevent eDP backlight brownout flashes during app-switch bursts on low battery; live-verified catching a `3536 mV` boot dip and smoothly releasing at `3665 mV`.
+  - **"Never" Screen Timeout / Picture Frame Mode (`Settings` RRO + `ScreenTimeoutPreferenceController.java` + `PowerManagerService.java`):** Added **"Never"** (`2147483647`) to **Settings → Display → Screen timeout**, clean `"Never"` summary text, and true infinite `USER_ACTIVITY_SCREEN_BRIGHT` (`groupNextTimeout = -1`) in `PowerManagerService` (manual Power button sleep still works normally).
+- **Golden Beta 2 Release Images in `/home/pi/p600/beta2/` (and GitHub Release `v0.2-beta2`):**
+  - `boot.img` (`5.8 MB`, SHA-256 `8efdaca3d64b0600c321956f728aeb4fe87a53ede8c2910e4a1086e60a385b57`)
+  - `system.img` (`1.7 GB` sparse, SHA-256 `6186e254d6ceccc0546d356f4f42275f71b649a8248e2ce6a92a24669e0b88fe`)
+  - `SHA256SUMS.txt` and `flash_beta2.sh` / `scripts/install-wizard.sh`
+- **GCP Build VM (`aosp-build`):** Stopped (`TERMINATED`).
+
+### Previous Live-Verified State (Run 38 / Beta 1 — 2026-12-01)
+- **Live Boot & Stability:** Boots cleanly to Android `17` / LineageOS `24.0-20261201-UNOFFICIAL-n1awifi` (`CP2A.260605.016`) in **54 s**, **0 crashes**, **0 tombstones**, **0 held wakelocks**, **60.00 Hz** native Exynos 5420 HWC overlays, cool idle temps (`CPU 36 °C`, `GPU 36 °C`, `Skin 25 °C`, `Battery 22.8 °C`), and clean ext4 (`BOARD_EXT4_SHARE_DUP_BLOCKS := false`, `e2fsck` 0 errors).
+- **Newly Live-Verified in Beta 1 (Run 38):**
+  - **Vibrator / Haptics (`android.hardware.vibrator-service.exynos5420`, AIDL V2):** Hardware vibrator ID `0` driving `max77803_haptic` (`/sys/class/timed_output/vibrator/{enable,pwm_value}` `0660 system:system`); verified live `oneshot 80` (108 ms), hardware amplitude scaling (`oneshot -a 200 100` → `0.39`), `prebaked CLICK` (41 ms, no fallback), and `prebaked DOUBLE_CLICK` (115 ms, no fallback).
+  - **Video Recording, Conferencing, Codec2 & Hardware Exynos MFC v7.2 OMX:** Fixed Android 17 `C2Store` kernel 3.4 ION corruption (`ro.com.android.media.swcodec.ion.heapmask=1`, `ion.flags=1`, `debug.stagefright.c2-poolmask=917504` → `BLOB (19)` + `GRALLOC (17)` + `BUFFERQUEUE (18)`). All **26 decoders + 17 encoders** (`OMX.Exynos.*` Hardware MFC v7.2 + `c2.android.*` Codec2) active simultaneously. Live-verified **Rear & Front `1440×1080` H.264 (`avc1` via hardware `s5p_mfc` / `OMX.Exynos.AVC.Encoder`) + AAC (`mp4a` via `c2.android.aac.encoder` + built-in mic)** MP4 video recording in Aperture — sharp, true-color frames, 0 glitches, 0 `MediaActionSound` errors, 0 `audio_route` errors.
+  - **Beta 1 Smoke-Tests Passed:** Lockscreen PIN (`gatekeeperd`: set/verified/cleared back to Swipe), S-Pen `mode DIRECT` (`DeviceType: TOUCH_SCREEN`, `cooldownMs=350`, motion prediction + pointer icon + handwriting enabled), IR Blaster (`hasIrEmitter=1`), Thermal HAL V3 (`HAL Ready: true`), Lights/Brightness AIDL V2, Power AIDL V7, Clearkey AIDL DRM, Wi-Fi & Bluetooth (`config_wifi5ghzSupport=false` noted for Beta 2).
+- **Golden Beta 1 Base Images in `/home/pi/p600/beta1/`:**
+  - `boot.img` (`5.8 MB`, SHA-256 `8efdaca3d64b0600c321956f728aeb4fe87a53ede8c2910e4a1086e60a385b57`) + `system.img` (`1.7 GB`, SHA-256 `84b02f83593a796ff88da6ab3c1612e3801029df83d92fbdfb8377de672113b5`). Note: the 3 live-verified Run 38 fixes (`android.hardware.health@2.0-impl-2.1.so`, `/metadata` dir, and the 3 Codec2 ION/poolmask props in `vendor/build.prop`) are installed on the tablet and documented in `FIXES.md` #65 to bake into the VM tree on the next Beta 2 build.
+
+### Previous Live-Verified State (Run 37 — Verified 2026-12-01)
+- **OS & Boot:** Android `17` / `24.0-20261201-UNOFFICIAL-n1awifi` (`CP2A.260605.016`), boots cleanly to `sys.boot_completed=1` in ~74 s, persistent uptime verified with **0 `Fatal signal`**, **0 `FATAL EXCEPTION`**, **0 `UPDATABLE_CRASHING`**, **0 tombstones** (including Jelly/WebView isolated `uid 99xxx` renderers via Run 35 `libprocessgroup.so` fix).
+- **Display & Graphics:** Native **60.00 Hz** (`2560×1600`), **Mali-T628 MP6** GLES 3.1 (`highspeed_clock=480`, `highspeed_load=75` + full 800 MHz MIF bus burst) + `/dev/ion` legacy ioctls + vendor `gralloc.exynos5.so` + vendor **`hwcomposer.exynos5.so`** (Exynos 5420 FIMD `DEVICE` hardware overlays, Kawase2 blurs disabled).
+- **S-Pen & Multi-Layer Palm Rejection (Run 37):**
+  - Fixed `sec_e-pen.idc` case-sensitivity bug (`touchScreen` instead of `touchscreen`, `device.internal=1`, `pressure=physical`, `distance=scaled`) switching Wacom G5SP EMR from broken `mode POINTER` (`MOUSE`) to true **`mode DIRECT` (`DeviceType: TOUCH_SCREEN`, `Sources: KEYBOARD | TOUCHSCREEN | STYLUS`)**; added `sec_touchscreen.idc`; fixed `sec_e-pen.kl` (`key 139 APP_SWITCH VIRTUAL`).
+  - Patched `/system/lib/libinputflinger.so` (`MultiTouchMotionAccumulator`, `PreferStylusOverTouchBlocker`, `UnwantedInteractionBlocker`): wired Atmel `MXT1664S` T42 hardware `ABS_MT_PALM (0x3e)` → `ToolType::PALM`, re-enabled hover+touch stylus-over-touch palm blocking with **350 ms post-liftoff cooldown** (runtime-tunable via `persist.sys.spen.palm_reject` and `persist.sys.spen.palm_cooldown_ms`), and guarded `PalmRejector` against `resolution == 0`.
+  - Enabled Android 17 `persist.input.enable_motion_prediction=true`, `stylus_pointer_icon_enabled=1`, `stylus_handwriting_enabled=1`, and `com.android.role.notes.enabled`.
+- **IR Blaster & Wolfson `WM5102` Speaker EQ (Runs 36–37):**
+  - Custom Android 17 **AIDL V1 ConsumerIR HAL** (`android.hardware.ir-service.exynos5420` + `android.hardware.consumerir.xml`) driving Lattice `ice4` IR FPGA (`20–60 kHz`); hardware-verified live 38 kHz NEC transmit (`Checksum OK!`, `Sending IR OK!`, `hw_ack=1`).
+  - Wolfson `WM5102` hardware 5-band speaker EQ (`EQ1`/`EQ2` on `SPKOUTL`/`SPKOUTR`: `-2, +3, +1, +2, +3 dB`, `SPKOUTL/R Input 1 Volume = 36`, `Speaker Digital Volume = 130 130`), pure direct Wolfson DAC on headphones (`HPOUT1`), and fixed stereo 2-channel `audio_route` entries (0 `E audio_route` errors).
+- **Thermal Protection & big.LITTLE Power Efficiency (Run 35):**
+  - Custom Android 17 **AIDL V3 Thermal HAL + Active SIOP Governor** (`android.hardware.thermal-service.exynos5420`, `HAL Ready: true`, `0` wakelocks, `CLOCK_MONOTONIC` deep-sleep safe) reading all 4 real sensors (`exynos5-tmu` 4-ch CPU, `hwmon0` GPU, `sec-thermistor` Skin, `battery/temp` Battery) with burst-tolerant thresholds (`72/80/86/91/95/100 °C` CPU, 6 s/4 s burst allowance for `LIGHT`/`MODERATE`, instant `SEVERE+`/Skin/Battery response) and stepping CPU (`1900→650 [A7]→250 MHz`), GPU (`533→177 MHz`), and charger `siop_level` (`100→0%`).
+  - **Screen-off charging overheat guard:** locks screen-off charging to `650 MHz` virtual (`4× Cortex-A7 @ 1.3 GHz`, <0.8 W) + `dalvik.vm.background-dex2oat-threads=2`, eliminating unattended charging thermal resets.
+  - **Kernel TMU failsafe:** `thermal_zone0/oneshot_trip_freq = 1400 1000 650 650` MHz; big.LITTLE `interactive` governor tuned (`hispeed_freq=650000`, 40 ms hold on A7 before switching to A15).
+- **Measured Performance Gains (Before Run 28 → After Run 31):**
+  - Settings scroll jank: **85.37% → 18.33%** (**4.7× less jank**)
+  - Settings scroll frame time (50th / 90th / 95th / 99th): **101 / 200 / 250 / 300 ms → 24 / 44 / 53 / 65 ms** (**4.2–4.7× faster**)
+  - Settings cold start: **4,361 ms → 724–1,091 ms** (**4–6× faster**)
+  - Refresh rate: **30.37 Hz → 60.00 Hz native**
+- **Hardware Verified Working:** Multi-touch (`sec_touchscreen`), **S-Pen** (`sec_e-pen`), Wi-Fi (`bcmdhd` + `wpa_supplicant`, live 2.4 GHz AP scans), Bluetooth (`com.android.bt` + Broadcom `libbt-vendor.so`, `bcm4335_V0105.0552.hcd`, factory MAC from `/efs/bluetooth/bt_addr`, `State: ON`, 0 crashes), **GPS / GNSS** (`BCM47521` over `/dev/ttySAC1` via `android.hardware.gnss@1.0` + patched `gpsd` + `libgpssh.so`, verified live `GPS_PWR_EN` `0→1→0` and `$PGLOR,0,RID,47521,17,19,13,228520*33`), **Rear & Front Cameras + Flash/Torch** (Rear 8 MP `SONY_IMX134_FIMC_IS` + Front 2 MP `SLSI_S5K6B2YX_FIMC_IS` via custom Android 17 AIDL V1 `LEGACY` HAL3 provider `android.hardware.camera.provider-service.exynos5420` wrapping Samsung's Exynos 5420 HAL1 stack + LineageOS `Aperture` app), **Thermal / SIOP** (`android.hardware.thermal-service.exynos5420` AIDL V3), Audio (`audio.primary.universal5420`, 48 kHz mixer + AudioFX), 13 Sensors (`BMI055`, `AK8963C`, `CM3323` light sensor + 8 fused), Battery/Charging (`health@2.1`), **Backlight + Auto-Brightness + Touchkey LEDs** (`android.hardware.light-service.samsung` AIDL V2), USB ADB, TWRP recovery (`adb reboot recovery`).
+- **Intentionally Disabled / Out of Scope:** Legacy HIDL Widevine `1.1` (Clearkey AIDL DRM works), SELinux forced permissive (kernel 3.4). See **[FUTURE_WORK.md](FUTURE_WORK.md)** for the mainline Linux `6.18 LTS` / `6.12 LTS` kernel porting feasibility study (currently shelved).
+- **GCP Build VM (`aosp-build`):** Stopped (`TERMINATED`); source tree `~/android/lineage` has all AOSP/device/HWC/BT/GPS/Camera/Thermal/Lights/BPF/ART/init patches applied.
+
+> Historical initial bring-up notes from before Runs 1–31 are preserved below for reference (see `FIXES.md` §H–I for the complete chronological fix log).
 
 ---
 
@@ -169,6 +215,107 @@ Attempts that did **not** fix it:
   `snapuserd_transition.cpp:104`, `util.cpp:782/793`).
 * Static-bionic startup failing on this kernel (unexpected `PT_INTERP`, TLS, missing `/dev/console`).
 * `BlockDevInitializer` needing the uevent coldboot that this kernel's tmpfs `/dev` cannot provide.
+
+### Experiment E1 — Pre-mount breadcrumb across `execve` → `FirstStageMain()` (SOLVED `exit(127)`)
+
+* **Hypothesis:** Static bionic / ELF startup succeeds on kernel 3.4.113, `FirstStageMain()` is
+  entered, and `init.real` dies inside `FirstStageMain()` during early mounts.
+  (Falsified if `E1-STUB` is written to CACHE slot 8 and `E1-MAIN` in slot 9 stays all-zero.)
+* **Exact change:**
+  * `tools/stub_e1.S`: `mknod("/dev/portcache", S_IFBLK|0600, makedev(259,11))` before `execve`,
+    writes 64 B `E1-STUB: portcache(259,11) ready, pre-execve\n` to CACHE slot 8 (offset 512) +
+    64 zero bytes to slot 9 (offset 576) + `fsync`, clears `OTA` BCB (`259:3`) + `fsync`, `dup2`s
+    `/dev/kmsg` onto fds 0–2, then `execve("/init.real", {"/init", NULL}, {NULL})`.
+  * `system/core/init/first_stage_init.cpp`: very first statement of `FirstStageMain()` (before
+    `boot_clock::now()` and `mount("tmpfs", "/dev", ...)`) writes `E1-MAIN` to `/dev/portcache`
+    slot 9 with `O_WRONLY | O_SYNC` + `fsync()`.
+  * Flashed `boot_e1.img` (6,047,760 B) to `RECOVERY`; restored TWRP to `RECOVERY` via `heimdall`.
+* **Observed evidence:**
+  * CACHE slot 8 (`0x200`): `E1-STUB: portcache(259,11) ready, pre-execve\n` (present).
+  * CACHE slot 9 (`0x240`): **all `0x00`** (neither `E1-EXECFAIL` nor `E1-MAIN`). Slots 0–7 and
+    32–47 all empty. → **$H_{\text{E1}}$ FALSIFIED**: `FirstStageMain()` was never entered.
+  * Direct execution follow-up on the device under TWRP (same Exynos 5420 / kernel 3.4.113) with
+    `init.real`'s 4-byte `main` patched to `movs r0, #42; bx lr` produced immediately on stderr:
+    ```
+    arc4random data MADV_WIPEONFORK failed: Invalid argument
+    libc: arc4random data MADV_WIPEONFORK failed: Invalid argument
+    Aborted (EXIT_CODE=134)
+    ```
+* **Conclusion (TRUE ROOT CAUSE of `exit(127)`):**
+  The `exit(127)` panic was **NOT** caused by `devtmpfs` or `FirstStageMain` at all.
+  Android 17's bionic `arc4random` (`__libc_init` / Scudo initialization before `main()`) calls
+  `madvise(..., MADV_WIPEONFORK)` (kernel ≥ 4.14) and hard-aborts on `EINVAL`. Because Linux drops
+  unhandled `SIGABRT` for PID 1, bionic's `abort()` falls through to `_exit(127)` (`0x00007f00`).
+  This affects **every** Android 17 binary (static `init` and dynamic `libc.so`).
+
+### Experiment E2 — Bionic kernel-3.4 compatibility patches (**MILESTONE M1 ACHIEVED**)
+
+* **Hypothesis:** Fixing `MADV_WIPEONFORK` `EINVAL` in bionic's `arc4random.h` (plus `ENOSYS`
+  fallbacks for `renameat2`, `epoll_pwait2`, and `close_range`) allows Android 17 first-stage `init`
+  to enter `FirstStageMain()`, run `BlockDevInitializer` (`DoCreateDevices`), mount `/system` +
+  `/efs` (`DoFirstStageMount`), and reach `P7 reached second-stage exec` even without `devtmpfs`.
+* **Exact changes:**
+  * `bionic/libc/upstream-openbsd/android/include/arc4random.h`: on `madvise(..., MADV_WIPEONFORK)`
+    `EINVAL`, enable PID-based `_rs_forkdetect()` instead of `async_safe_fatal`.
+  * `bionic/libc/bionic/rename.cpp`: fall back from `renameat2(..., 0)` to `syscall(__NR_renameat)`
+    on `ENOSYS`.
+  * `bionic/libc/bionic/sys_epoll.cpp`: fall back from `__epoll_pwait2` to `__epoll_pwait` on
+    `ENOSYS`.
+  * `bionic/libc/bionic/spawn.cpp`: fall back from `close_range` to `fcntl(FD_CLOEXEC)` loop on
+    `ENOSYS`.
+  * `packages/modules/Connectivity/bpf/loader/netbpfload.{31,33,35}rc`: commented out
+    `reboot_on_failure`.
+  * `device/samsung/universal5420-common/device-common.mk`: `PRODUCT_ENABLE_UFFD_GC := false`;
+    built with `WITH_ADB_INSECURE=true` (`ro.debuggable=1`, `ro.adb.secure=0`,
+    `persist.sys.usb.config=adb`).
+  * Built `bootimage` + `systemimage` (`boot_e2.img` = 6,047,760 B, `system_e2.img` = 1.6 GB).
+* **Observed evidence (`boot_e2.img` in `RECOVERY`, `SYSTEM` untouched):**
+  * TWRP direct test of compiled `init_e2.real` (with `main` returning 42): `E2_PREMAIN_EXIT=42`.
+  * Booted `boot_e2.img` from `RECOVERY`: handed off cleanly to second-stage `/system/bin/init` in
+    `0.55 s` (`ro.boottime.init.first_stage=549730334`) without panic or reboot.
+  * CACHE breadcrumbs read back from TWRP:
+    * Slot 8: `E1-STUB: portcache(259,11) ready, pre-execve`
+    * Slot 9: `E1-MAIN: FirstStageMain() entered before mounts`
+    * Slots 0–7: `A: mounts done, SYSTEM node mknod` → `B: logging up, first stage started` →
+      `C: before DoCreateDevices` → `D: DoCreateDevices ok, before DoFirstStageMount` →
+      `G: first stage mount OK`
+    * Slots 32–47: `P1` → `P2` → `P3` → `P5` → `P6` → **`P7 reached second-stage exec`**
+* **Conclusion:** **M1 achieved.** Kernel 3.4 without `devtmpfs` does **not** block first-stage
+  `BlockDevInitializer` or `DoFirstStageMount`. Proceeding to flash `system_e2.img` +
+  `boot_e2_nostub.img` (with TWRP kept in `RECOVERY`) to test M2 (`adb shell` on Android 17).
+
+### Experiment E3 — First Full Android 17 Boot (`system_e2` + `boot_e2_nostub`) & Offline Forensic Audit
+
+* **Change:** Flashed `system_e2.raw.img` (`2,524,971,008` B, exact partition match) to `SYSTEM`,
+  wiped `cache` + `data` (preserving `/data/media`), flashed `boot_e2_nostub.img` to `BOOT`
+  (keeping TWRP in `RECOVERY`), and booted Android 17.
+* **Observed evidence:**
+  * Screen showed the Samsung logo and then turned black; USB/ADB did not enumerate within 3 min.
+  * Note on S-Boot behavior: flashing only `--OTA bcb_recovery.bin` from Download Mode did **not**
+    boot `RECOVERY` on Odin reboot (S-Boot booted `BOOT` again). Always enter TWRP via
+    `Power + Vol-Up + Home` (or flash `stub_watchdog.S` in `BOOT` which arms a 150 s
+    `reboot(RESTART2, "recovery")` watchdog).
+  * Offline `debugfs` forensic audit of `system_e2.raw.img` verified:
+    * Patched `libc.so` (`_rs_need_forkdetect` + `renameat` + `epoll_pwait2` + `spawn`) is present
+      in both `/system/lib/bootstrap/libc.so` and `/system/apex/com.android.runtime.apex`.
+    * `precompiled_sepolicy` version is `30` (matches TWRP's working `sepolicy` version `30`).
+    * `ro.debuggable=1`, `ro.adb.secure=0`, `persist.sys.usb.config=adb` are set.
+  * **High-probability second-stage blockers identified offline (to confirm from `/proc/last_kmsg`
+    as soon as TWRP is entered):**
+    1. `/system/etc/cgroups.json` lists `blkio` and `cpuset` without `"Optional": true`, whereas
+       kernel 3.4.113 only compiles `cpu`, `debug`, `cpuacct`, `freezer`.
+    2. `ro.apex.updatable=true` + `apexd.config.compressed_apex=true` (36 `.apex`/`.capex` files);
+       `apexd` calls `LOOP_CONFIGURE` (5.8) / `LOOP_SET_BLOCK_SIZE` (4.14) / `dm-verity`, and
+       `apexd-bootstrap` has `reboot_on_failure reboot,bootloader,bootstrap-apexd-failed`.
+    3. `netd.rc` runs `exec_start netd1shot` with `reboot_on_failure reboot,netd1shot-fail` before
+       `on boot` / `adbd`.
+    4. `init.rc` gates `on boot` (where `adbd` starts) behind `wait_for_prop apexd.status activated`,
+       `wait_for_prop keystore.module_hash.sent true`, and `wait_for_prop odsign.key.done 1`.
+* **Next step once tablet is booted into TWRP (`Power + Vol-Up + Home`):**
+  1. Immediately pull `/proc/last_kmsg` and inspect `/data` to see the exact second-stage `init`
+     stop line (zero speculation).
+  2. Fix the exact blocker(s) revealed by `last_kmsg` and wrap `BOOT` with `tools/stub_watchdog.S`
+     (150 s auto-return to TWRP) so subsequent iterations are 100% hands-free.
 
 ---
 

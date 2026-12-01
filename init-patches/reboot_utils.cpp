@@ -145,9 +145,9 @@ void __attribute__((noreturn)) RebootSystem(unsigned int cmd, const std::string&
 }
 
 void __attribute__((noreturn)) InitFatalReboot(int signal_number) {
-    // [PORT] Development aid: any fatal in init lands us in TWRP so the
-    // CACHE breadcrumbs can be read without a hardware key combo.
-    RebootSystem(ANDROID_RB_RESTART2, "recovery");
+    // [PORT] Development aid: reboot to normal BOOT (Android 13 safe state) when
+    // testing Android 17 from RECOVERY, avoiding a RECOVERY reboot loop.
+    RebootSystem(ANDROID_RB_RESTART2, "");
     auto pid = fork();
 
     if (pid == -1) {

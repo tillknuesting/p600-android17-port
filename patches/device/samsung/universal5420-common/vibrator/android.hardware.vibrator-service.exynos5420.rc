@@ -1,0 +1,11 @@
+on boot
+    chown system system /sys/class/timed_output/vibrator/enable
+    chmod 0660 /sys/class/timed_output/vibrator/enable
+    chown system system /sys/class/timed_output/vibrator/pwm_value
+    chmod 0660 /sys/class/timed_output/vibrator/pwm_value
+
+service vendor.vibrator-exynos5420 /vendor/bin/hw/android.hardware.vibrator-service.exynos5420
+    class hal
+    user system
+    group system
+    shutdown critical

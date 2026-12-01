@@ -1,0 +1,40 @@
+cc_binary {
+    name: "android.hardware.camera.provider-service.exynos5420",
+    defaults: [
+        "android.hardware.graphics.common-ndk_shared",
+    ],
+    proprietary: true,
+    relative_install_path: "hw",
+    init_rc: ["android.hardware.camera.provider-service.exynos5420.rc"],
+    vintf_fragments: ["android.hardware.camera.provider-service.exynos5420.xml"],
+    srcs: [
+        "ExynosAidlCameraProvider.cpp",
+    ],
+    shared_libs: [
+        "android.hardware.camera.common-V1-ndk",
+        "android.hardware.camera.device-V1-ndk",
+        "android.hardware.camera.provider-V1-ndk",
+        "libbinder_ndk",
+        "libcam_client",
+        "libcamera_metadata",
+        "libcutils",
+        "libfmq",
+        "libhardware",
+        "liblog",
+        "libsync",
+        "libutils",
+        "libyuv",
+    ],
+    static_libs: [
+        "android.hardware.camera.common@1.0-helper",
+        "libaidlcommonsupport",
+    ],
+    header_libs: [
+        "libhardware_headers",
+        "libsystem_headers",
+    ],
+    cflags: [
+        "-Wno-unused-parameter",
+        "-Wno-unused-variable",
+    ],
+}

@@ -1,0 +1,8 @@
+service vendor.camera.provider-exynos5420 /vendor/bin/hw/android.hardware.camera.provider-service.exynos5420
+    interface aidl android.hardware.camera.provider.ICameraProvider/internal/0
+    class hal
+    user cameraserver
+    group audio camera input drmrpc graphics media radio
+    ioprio rt 4
+    capabilities SYS_NICE
+    shutdown critical
