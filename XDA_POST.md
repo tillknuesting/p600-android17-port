@@ -25,6 +25,22 @@ This is an unofficial port of [B]LineageOS 24.0 (Android 17, Build CP2A.260605.0
 
 Bringing Android 17 onto a 13-year-old ARMv7 tablet running Linux kernel [B]3.4.113[/B] (with no eBPF, no devtmpfs, no Vulkan, and legacy HWC1/gralloc0/Camera HAL1 blobs) required extensive bionic, init, SELinux, netlink, Codec2, InputFlinger, and custom AIDL HAL engineering. Everything listed under "What Works" below has been tested and verified directly on real SM-P600 hardware.
 
+[SIZE=5][B]Screenshots[/B][/SIZE]
+[SPOILER="Click to view screenshots (2560x1600 captured live on SM-P600)"]
+[B]About Tablet — Android 17 / LineageOS 24.0 on Kernel 3.4.113:[/B]
+[IMG]https://raw.githubusercontent.com/tillknuesting/p600-android17-port/main/screenshots/01-android17-about-kernel.png[/IMG]
+
+[B]Jelly Browser over 5 GHz Wi-Fi:[/B]
+[IMG]https://raw.githubusercontent.com/tillknuesting/p600-android17-port/main/screenshots/04-browser-wikipedia.png[/IMG]
+
+[B]Home Screen & App Drawer:[/B]
+[IMG]https://raw.githubusercontent.com/tillknuesting/p600-android17-port/main/screenshots/02-home-screen.png[/IMG]
+[IMG]https://raw.githubusercontent.com/tillknuesting/p600-android17-port/main/screenshots/03-app-drawer.png[/IMG]
+
+[B]"Never" Screen Timeout (Picture Frame Mode):[/B]
+[IMG]https://raw.githubusercontent.com/tillknuesting/p600-android17-port/main/screenshots/05-screen-timeout-never.png[/IMG]
+[/SPOILER]
+
 [HR][/HR]
 
 [SIZE=5][B]What Works (Hardware-Verified)[/B][/SIZE]

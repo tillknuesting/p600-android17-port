@@ -4,6 +4,22 @@ Port of **LineageOS 24.0 / Android 17 (`CP2A.260605.016`)** to the 2013 Samsung 
 
 > **Status: BETA 2 — BOOTS CLEANLY & HARDWARE-VERIFIED ON DEVICE!**
 > Cold boots to full Android 17 / LineageOS 24.0 UI in ~40–50 s with **0 crashes**, native **60.00 Hz** Exynos 5420 HWC overlays, **dual-band 2.4 + 5 GHz Wi-Fi** (full IPv4/IPv6 internet & web browsing), **Bluetooth**, **GPS/GNSS**, **S-Pen Direct Mode + multi-layer palm rejection**, **Rear (8 MP) + Front (2 MP) cameras with Flash/Torch & continuous H.264/AAC video recording**, **Wolfson WM5102 stereo speakers & mic**, **Vibrator/Haptics (AIDL V2)**, **IR Blaster (AIDL V1)**, **Thermal/SIOP + low-battery voltage-sag guard (AIDL V3)**, **Brightness/Auto-Brightness (AIDL V2)**, **"Never" Screen Timeout (Picture Frame mode)**, and **13 sensors**.
+>
+> **Download Beta 2 (`boot.img`, `system.img`, `install-wizard.sh`):** [Releases → `v0.2-beta2`](https://github.com/tillknuesting/p600-android17-port/releases/tag/v0.2-beta2)
+
+## Screenshots (Captured Live on SM-P600 @ 2560×1600)
+
+| Android 17 / LineageOS 24.0 on Kernel 3.4.113 | Jelly Browser over 5 GHz Wi-Fi |
+|---|---|
+| ![About Tablet Android 17 Kernel 3.4.113](screenshots/01-android17-about-kernel.png) | ![Jelly Browser Wikipedia](screenshots/04-browser-wikipedia.png) |
+
+| Home Screen (2560×1600) | App Drawer |
+|---|---|
+| ![Home Screen](screenshots/02-home-screen.png) | ![App Drawer](screenshots/03-app-drawer.png) |
+
+| "Never" Screen Timeout (Picture Frame Mode) | |
+|---|---|
+| ![Never Screen Timeout](screenshots/05-screen-timeout-never.png) | |
 
 ## Key Documents
 
