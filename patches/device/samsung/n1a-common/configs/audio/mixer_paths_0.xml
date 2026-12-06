@@ -141,6 +141,30 @@
     <ctl name="3rd Mic Switch" value="0" />
     <ctl name="Headset Mic Switch" value="0" />
 
+    <!-- Default values for path-only controls so audio_route_reset() restores them cleanly (A-L1) -->
+    <ctl name="AIF1TX1 Input 1" value="None" />
+    <ctl name="AIF1TX2 Input 1" value="None" />
+    <ctl name="AIF2 Mode" value="Master" />
+    <ctl name="AIF3TX1 Input 1" value="None" />
+    <ctl name="AIF3TX2 Input 1" value="None" />
+    <ctl name="EPOUT DRE Switch" value="1" />
+    <ctl name="HPOUT1 DRE Switch" value="1" />
+    <ctl name="Output Compensation Switch" value="0" />
+    <ctl name="LHPF1 Input 1" value="None" />
+    <ctl name="LHPF1 Input 1 Volume" value="32" />
+    <ctl name="IN1L Digital Volume" value="128" />
+    <ctl name="IN1R Digital Volume" value="128" />
+    <ctl name="Speaker Digital Volume" value="127 127" />
+    <ctl name="SPKOUTL Input 1 Volume" value="40" />
+    <ctl name="SPKOUTR Input 1 Volume" value="40" />
+    <ctl name="SPKOUTL Input 3 Volume" value="32" />
+    <ctl name="SPKOUTR Input 3 Volume" value="32" />
+    <ctl name="HPOUT1 Digital Volume" value="130 130" />
+    <ctl name="HPOUT1L Input 1 Volume" value="32" />
+    <ctl name="HPOUT1R Input 1 Volume" value="32" />
+    <ctl name="HPOUT1L Input 2 Volume" value="32" />
+    <ctl name="HPOUT1R Input 2 Volume" value="32" />
+
     <!-- Channels -->
     <path name="channel-left">
         <ctl name="AIF1TX1 Input 1" value="LHPF1" />

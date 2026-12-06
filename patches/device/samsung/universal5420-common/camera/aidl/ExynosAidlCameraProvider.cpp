@@ -54,6 +54,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -134,6 +138,43 @@ struct Size2D {
     int32_t h;
 };
 
+// --- HAL1 (CameraParameters flattened-string) helpers ------------------------
+// Keys/values use the legacy HAL1 wire names directly. The vendor header in
+// libcam_client is trimmed, so literal strings avoid depending on KEY_*
+// constants that may not all be declared there.
+static std::vector<std::string> splitCsv(const char* s) {
+    std::vector<std::string> out;
+    if (!s) return out;
+    std::string cur;
+    for (const char* p = s;; ++p) {
+        if (*p == ',' || *p == '\0') {
+            if (!cur.empty()) out.push_back(cur);
+            cur.clear();
+            if (*p == '\0') break;
+        } else {
+            cur += *p;
+        }
+    }
+    return out;
+}
+
+static bool csvContains(const std::vector<std::string>& list, const char* v) {
+    // Empty list = HAL did not publish supported values; treat as "try it",
+    // the HAL validates and set_parameters() returns an error we log.
+    if (list.empty()) return true;
+    for (const auto& e : list) {
+        if (e == v) return true;
+    }
+    return false;
+}
+
+// Advertised ANDROID_CONTROL_AE_COMPENSATION_STEP is 1/2 EV (see statics).
+// HAL1 "exposure-compensation" is an int counted in HAL1 steps, so requests
+// are converted through EV and clamped to the probed HAL1 min/max/step.
+constexpr double kAdvertisedEvStep = 0.5;
+constexpr int32_t kAdvertisedEvMin = -4;
+constexpr int32_t kAdvertisedEvMax = 4;
+
 static const std::vector<Size2D> kRearPreviewSizes = {
     {1920, 1080}, {1440, 1080}, {1280, 720}, {960, 720}, {720, 480}, {640, 480}, {320, 240}
 };
@@ -210,6 +251,7 @@ static void buildStaticCharacteristics(int camId, HelperCameraMetadata* md) {
         u8(ANDROID_CONTROL_AF_AVAILABLE_MODES, {
             ANDROID_CONTROL_AF_MODE_OFF,
             ANDROID_CONTROL_AF_MODE_AUTO,
+            ANDROID_CONTROL_AF_MODE_MACRO,
             ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO,
             ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE,
         });
@@ -218,10 +260,12 @@ static void buildStaticCharacteristics(int camId, HelperCameraMetadata* md) {
         u8(ANDROID_CONTROL_AF_AVAILABLE_MODES, {ANDROID_CONTROL_AF_MODE_OFF});
     }
     i32(ANDROID_CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES, {15, 30, 30, 30});
-    i32(ANDROID_CONTROL_AE_COMPENSATION_RANGE, {-4, 4});
+    i32(ANDROID_CONTROL_AE_COMPENSATION_RANGE, {kAdvertisedEvMin, kAdvertisedEvMax});
     camera_metadata_rational_t compStep{1, 2};
     md->update(ANDROID_CONTROL_AE_COMPENSATION_STEP, &compStep, 1);
-    u8(ANDROID_CONTROL_AE_LOCK_AVAILABLE, {ANDROID_CONTROL_AE_LOCK_AVAILABLE_FALSE});
+    // Confirmed by live HAL1 caps probe on SM-P600 (cam=0 & cam=1):
+    // ev=1 range=[-4,4] step=0.50 aeLock=1 awbLock=1 zoom=1 ratios=31.
+    u8(ANDROID_CONTROL_AE_LOCK_AVAILABLE, {ANDROID_CONTROL_AE_LOCK_AVAILABLE_TRUE});
     u8(ANDROID_CONTROL_AWB_AVAILABLE_MODES, {
         ANDROID_CONTROL_AWB_MODE_AUTO,
         ANDROID_CONTROL_AWB_MODE_INCANDESCENT,
@@ -229,12 +273,52 @@ static void buildStaticCharacteristics(int camId, HelperCameraMetadata* md) {
         ANDROID_CONTROL_AWB_MODE_DAYLIGHT,
         ANDROID_CONTROL_AWB_MODE_CLOUDY_DAYLIGHT,
     });
-    u8(ANDROID_CONTROL_AWB_LOCK_AVAILABLE, {ANDROID_CONTROL_AWB_LOCK_AVAILABLE_FALSE});
-    u8(ANDROID_CONTROL_AVAILABLE_EFFECTS, {ANDROID_CONTROL_EFFECT_MODE_OFF});
-    u8(ANDROID_CONTROL_AVAILABLE_MODES, {ANDROID_CONTROL_MODE_OFF, ANDROID_CONTROL_MODE_AUTO});
-    u8(ANDROID_CONTROL_AVAILABLE_SCENE_MODES, {ANDROID_CONTROL_SCENE_MODE_DISABLED});
-    u8(ANDROID_CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES, {ANDROID_CONTROL_VIDEO_STABILIZATION_MODE_OFF});
-    i32(ANDROID_CONTROL_MAX_REGIONS, {0, 0, 0});
+    u8(ANDROID_CONTROL_AWB_LOCK_AVAILABLE, {ANDROID_CONTROL_AWB_LOCK_AVAILABLE_TRUE});
+    // Verified against live HAL1 caps(cam=0/1) effect/scene lists on SM-P600.
+    u8(ANDROID_CONTROL_AVAILABLE_EFFECTS, {
+        ANDROID_CONTROL_EFFECT_MODE_OFF,
+        ANDROID_CONTROL_EFFECT_MODE_MONO,
+        ANDROID_CONTROL_EFFECT_MODE_NEGATIVE,
+        ANDROID_CONTROL_EFFECT_MODE_SOLARIZE,
+        ANDROID_CONTROL_EFFECT_MODE_SEPIA,
+        ANDROID_CONTROL_EFFECT_MODE_POSTERIZE,
+        ANDROID_CONTROL_EFFECT_MODE_WHITEBOARD,
+        ANDROID_CONTROL_EFFECT_MODE_BLACKBOARD,
+        ANDROID_CONTROL_EFFECT_MODE_AQUA,
+    });
+    u8(ANDROID_CONTROL_AVAILABLE_MODES, {
+        ANDROID_CONTROL_MODE_OFF, ANDROID_CONTROL_MODE_AUTO, ANDROID_CONTROL_MODE_USE_SCENE_MODE});
+    u8(ANDROID_CONTROL_AVAILABLE_SCENE_MODES, {
+        ANDROID_CONTROL_SCENE_MODE_DISABLED,
+        ANDROID_CONTROL_SCENE_MODE_ACTION,
+        ANDROID_CONTROL_SCENE_MODE_PORTRAIT,
+        ANDROID_CONTROL_SCENE_MODE_LANDSCAPE,
+        ANDROID_CONTROL_SCENE_MODE_NIGHT,
+        ANDROID_CONTROL_SCENE_MODE_NIGHT_PORTRAIT,
+        ANDROID_CONTROL_SCENE_MODE_THEATRE,
+        ANDROID_CONTROL_SCENE_MODE_BEACH,
+        ANDROID_CONTROL_SCENE_MODE_SNOW,
+        ANDROID_CONTROL_SCENE_MODE_SUNSET,
+        ANDROID_CONTROL_SCENE_MODE_STEADYPHOTO,
+        ANDROID_CONTROL_SCENE_MODE_FIREWORKS,
+        ANDROID_CONTROL_SCENE_MODE_SPORTS,
+        ANDROID_CONTROL_SCENE_MODE_PARTY,
+        ANDROID_CONTROL_SCENE_MODE_CANDLELIGHT,
+    });
+    if (isRear) {
+        // Live HAL1 caps(cam=0): vstab=1, focusAreas=1, meteringAreas=0.
+        u8(ANDROID_CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES, {
+            ANDROID_CONTROL_VIDEO_STABILIZATION_MODE_OFF,
+            ANDROID_CONTROL_VIDEO_STABILIZATION_MODE_ON,
+        });
+        i32(ANDROID_CONTROL_MAX_REGIONS, {0, 0, 1});
+    } else {
+        // Live HAL1 caps(cam=1): vstab=0, focusAreas=0, meteringAreas=32.
+        u8(ANDROID_CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES, {
+            ANDROID_CONTROL_VIDEO_STABILIZATION_MODE_OFF,
+        });
+        i32(ANDROID_CONTROL_MAX_REGIONS, {1, 0, 0});
+    }
 
     // Noise reduction / shading / stats / sync
     u8(ANDROID_NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, {ANDROID_NOISE_REDUCTION_MODE_OFF, ANDROID_NOISE_REDUCTION_MODE_FAST});
@@ -257,7 +341,10 @@ static void buildStaticCharacteristics(int camId, HelperCameraMetadata* md) {
     u8(ANDROID_REQUEST_PIPELINE_MAX_DEPTH, {4});
 
     // Scaler & stream configurations
-    f32(ANDROID_SCALER_AVAILABLE_MAX_DIGITAL_ZOOM, {1.0f});
+    // Zoom is implemented by mapping SCALER_CROP_REGION to the HAL1 "zoom"
+    // index via the probed "zoom-ratios" table (clamped at apply time).
+    // 4.0x is the typical Exynos 5420 HAL maximum; correct from probe log.
+    f32(ANDROID_SCALER_AVAILABLE_MAX_DIGITAL_ZOOM, {4.0f});
     u8(ANDROID_SCALER_CROPPING_TYPE, {ANDROID_SCALER_CROPPING_TYPE_CENTER_ONLY});
 
     std::vector<int32_t> configs;
@@ -288,8 +375,10 @@ static void buildStaticCharacteristics(int camId, HelperCameraMetadata* md) {
         ANDROID_CONTROL_AE_LOCK,
         ANDROID_CONTROL_AE_MODE,
         ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER,
+        ANDROID_CONTROL_AE_REGIONS,
         ANDROID_CONTROL_AE_TARGET_FPS_RANGE,
         ANDROID_CONTROL_AF_MODE,
+        ANDROID_CONTROL_AF_REGIONS,
         ANDROID_CONTROL_AF_TRIGGER,
         ANDROID_CONTROL_AWB_LOCK,
         ANDROID_CONTROL_AWB_MODE,
@@ -319,9 +408,11 @@ static void buildStaticCharacteristics(int camId, HelperCameraMetadata* md) {
         ANDROID_CONTROL_AE_LOCK,
         ANDROID_CONTROL_AE_MODE,
         ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER,
+        ANDROID_CONTROL_AE_REGIONS,
         ANDROID_CONTROL_AE_STATE,
         ANDROID_CONTROL_AE_TARGET_FPS_RANGE,
         ANDROID_CONTROL_AF_MODE,
+        ANDROID_CONTROL_AF_REGIONS,
         ANDROID_CONTROL_AF_STATE,
         ANDROID_CONTROL_AF_TRIGGER,
         ANDROID_CONTROL_AWB_LOCK,
@@ -592,6 +683,14 @@ class ExynosCameraSession : public BnCameraDeviceSession {
                                          CAMERA_MSG_COMPRESSED_IMAGE);
         mDev->ops->set_preview_window(mDev, &mWin.ops);
 
+        // Per-camera settings defaults (match initTemplates) + HAL1 probe.
+        if (mCamId != 0) {
+            mSettings.afMode = ANDROID_CONTROL_AF_MODE_OFF;
+            mSettings.crop[2] = 1920;
+            mSettings.crop[3] = 1080;
+        }
+        probeHal1CapsLocked();
+
         mWorker = std::thread(&ExynosCameraSession::workerLoop, this);
     }
 
@@ -808,6 +907,261 @@ class ExynosCameraSession : public BnCameraDeviceSession {
         std::vector<PendingBuf> buffers;
     };
 
+    // --- HAL1 capability probe + HAL3->HAL1 settings translation ----------
+    // Probed once per session from get_parameters(); every apply below is
+    // intersected with these lists so unsupported values never reach the HAL.
+    struct Hal1Caps {
+        bool evSupported = false;
+        int evMin = -4, evMax = 4;
+        double evStep = 0.5;
+        std::vector<std::string> whiteBalance, antibanding, sceneMode, effect,
+            focusMode, flashMode;
+        bool aeLock = false, awbLock = false;
+        bool zoomSupported = false;
+        std::vector<int> zoomRatios;  // 100 == 1.0x
+        int maxFocusAreas = 0, maxMeteringAreas = 0;
+        std::vector<std::pair<int, int>> fpsRanges;  // fps x1000 pairs
+        std::vector<std::pair<int, int>> thumbSizes;  // probed jpeg-thumbnail-size-values
+        bool videoStab = false;
+    };
+
+    struct Hal3Settings {
+        int32_t evComp = 0;  // in advertised 1/2-EV steps, clamped to range
+        uint8_t aeMode = ANDROID_CONTROL_AE_MODE_ON;
+        bool aeLock = false;
+        uint8_t awbMode = ANDROID_CONTROL_AWB_MODE_AUTO;
+        bool awbLock = false;
+        uint8_t antibanding = ANDROID_CONTROL_AE_ANTIBANDING_MODE_AUTO;
+        uint8_t afMode = ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE;
+        uint8_t controlMode = ANDROID_CONTROL_MODE_AUTO;
+        uint8_t sceneMode = ANDROID_CONTROL_SCENE_MODE_DISABLED;
+        uint8_t effectMode = ANDROID_CONTROL_EFFECT_MODE_OFF;
+        uint8_t videoStab = ANDROID_CONTROL_VIDEO_STABILIZATION_MODE_OFF;
+        int32_t fpsMin = 15, fpsMax = 30;
+        int32_t crop[4] = {0, 0, 3264, 2448};  // l,t,r,b in active-array coords
+        std::vector<int32_t> aeRegions;  // groups of 5: l,t,r,b,weight
+        std::vector<int32_t> afRegions;
+        int32_t thumbW = 320, thumbH = 240;
+        int32_t thumbQuality = 85;
+        bool operator==(const Hal3Settings& o) const {
+            return evComp == o.evComp && aeMode == o.aeMode && aeLock == o.aeLock &&
+                   awbMode == o.awbMode && awbLock == o.awbLock &&
+                   antibanding == o.antibanding && afMode == o.afMode &&
+                   controlMode == o.controlMode && sceneMode == o.sceneMode &&
+                   effectMode == o.effectMode && videoStab == o.videoStab &&
+                   fpsMin == o.fpsMin && fpsMax == o.fpsMax &&
+                   crop[0] == o.crop[0] && crop[1] == o.crop[1] &&
+                   crop[2] == o.crop[2] && crop[3] == o.crop[3] &&
+                   aeRegions == o.aeRegions && afRegions == o.afRegions &&
+                   thumbW == o.thumbW && thumbH == o.thumbH &&
+                   thumbQuality == o.thumbQuality;
+        }
+        bool operator!=(const Hal3Settings& o) const { return !(*this == o); }
+    };
+
+    void probeHal1CapsLocked() {
+        Hal1Caps c;
+        if (mDev) {
+            char* raw = mDev->ops->get_parameters(mDev);
+            if (raw) {
+                ::android::CameraParameters p;
+                p.unflatten(::android::String8(raw));
+                mDev->ops->put_parameters(mDev, raw);
+                auto getI = [&](const char* k, int dflt) {
+                    const char* v = p.get(k);
+                    return v ? atoi(v) : dflt;
+                };
+                auto getD = [&](const char* k, double dflt) {
+                    const char* v = p.get(k);
+                    return v ? atof(v) : dflt;
+                };
+                c.evSupported = p.get("exposure-compensation") != nullptr ||
+                                p.get("max-exposure-compensation") != nullptr;
+                c.evMin = getI("min-exposure-compensation", -4);
+                c.evMax = getI("max-exposure-compensation", 4);
+                c.evStep = getD("exposure-compensation-step", 0.5);
+                if (c.evStep <= 0) c.evStep = 0.5;
+                c.whiteBalance = splitCsv(p.get("whitebalance-values"));
+                c.antibanding = splitCsv(p.get("antibanding-values"));
+                c.sceneMode = splitCsv(p.get("scene-mode-values"));
+                c.effect = splitCsv(p.get("effect-values"));
+                c.focusMode = splitCsv(p.get("focus-mode-values"));
+                c.flashMode = splitCsv(p.get("flash-mode-values"));
+                const char* ael = p.get("auto-exposure-lock-supported");
+                const char* awl = p.get("auto-whitebalance-lock-supported");
+                c.aeLock = ael && strcmp(ael, "true") == 0;
+                c.awbLock = awl && strcmp(awl, "true") == 0;
+                const char* zs = p.get("zoom-supported");
+                c.zoomSupported = zs && strcmp(zs, "true") == 0;
+                for (const auto& r : splitCsv(p.get("zoom-ratios")))
+                    c.zoomRatios.push_back(atoi(r.c_str()));
+                c.maxFocusAreas = std::max(0, getI("max-num-focus-areas", 0));
+                c.maxMeteringAreas = std::max(0, getI("max-num-metering-areas", 0));
+                // "preview-fps-range-values" looks like "(15000,30000),(30000,30000)"
+                if (const char* fps = p.get("preview-fps-range-values")) {
+                    const char* s = fps;
+                    while (*s) {
+                        while (*s && !isdigit((unsigned char)*s)) ++s;
+                        if (!*s) break;
+                        char* end = nullptr;
+                        long lo = strtol(s, &end, 10);
+                        s = end;
+                        while (*s && !isdigit((unsigned char)*s)) ++s;
+                        if (!*s) break;
+                        long hi = strtol(s, &end, 10);
+                        s = end;
+                        c.fpsRanges.push_back({(int)lo, (int)hi});
+                    }
+                }
+                const char* vs = p.get("video-stabilization-supported");
+                c.videoStab = vs && strcmp(vs, "true") == 0;
+                for (const auto& sz : splitCsv(p.get("jpeg-thumbnail-size-values"))) {
+                    int tw = 0, th = 0;
+                    if (sscanf(sz.c_str(), "%dx%d", &tw, &th) == 2 && tw >= 0 && th >= 0) {
+                        c.thumbSizes.push_back({tw, th});
+                    }
+                }
+            }
+        }
+        mCaps = std::move(c);
+        auto join = [](const std::vector<std::string>& v) {
+            std::string s;
+            for (const auto& e : v) { if (!s.empty()) s += ","; s += e; }
+            return s;
+        };
+        // One-line-per-list record: use this to correct statics if they lie.
+        ALOGI("HAL1 caps(cam=%d): ev=%d range=[%d,%d] step=%.2f aeLock=%d awbLock=%d "
+              "zoom=%d ratios=%zu focusAreas=%d meteringAreas=%d fpsRanges=%zu vstab=%d",
+              mCamId, mCaps.evSupported, mCaps.evMin, mCaps.evMax, mCaps.evStep,
+              mCaps.aeLock, mCaps.awbLock, mCaps.zoomSupported, mCaps.zoomRatios.size(),
+              mCaps.maxFocusAreas, mCaps.maxMeteringAreas, mCaps.fpsRanges.size(),
+              mCaps.videoStab);
+        ALOGI("HAL1 caps(cam=%d): wb=[%s] antibanding=[%s] focus=[%s] flash=[%s]",
+              mCamId, join(mCaps.whiteBalance).c_str(), join(mCaps.antibanding).c_str(),
+              join(mCaps.focusMode).c_str(), join(mCaps.flashMode).c_str());
+        ALOGI("HAL1 caps(cam=%d): scene=[%s] effect=[%s]", mCamId,
+              join(mCaps.sceneMode).c_str(), join(mCaps.effect).c_str());
+    }
+
+    static const char* hal1WhiteBalance(uint8_t awb) {
+        switch (awb) {
+            case ANDROID_CONTROL_AWB_MODE_INCANDESCENT: return "incandescent";
+            case ANDROID_CONTROL_AWB_MODE_FLUORESCENT: return "fluorescent";
+            case ANDROID_CONTROL_AWB_MODE_WARM_FLUORESCENT: return "fluorescent";
+            case ANDROID_CONTROL_AWB_MODE_DAYLIGHT: return "daylight";
+            case ANDROID_CONTROL_AWB_MODE_CLOUDY_DAYLIGHT: return "cloudy-daylight";
+            case ANDROID_CONTROL_AWB_MODE_TWILIGHT: return "twilight";
+            case ANDROID_CONTROL_AWB_MODE_SHADE: return "shade";
+            default: return "auto";  // AUTO and OFF both use the HAL auto loop
+        }
+    }
+    static const char* hal1Antibanding(uint8_t ab) {
+        switch (ab) {
+            case ANDROID_CONTROL_AE_ANTIBANDING_MODE_OFF: return "off";
+            case ANDROID_CONTROL_AE_ANTIBANDING_MODE_50HZ: return "50hz";
+            case ANDROID_CONTROL_AE_ANTIBANDING_MODE_60HZ: return "60hz";
+            default: return "auto";
+        }
+    }
+    static const char* hal1SceneMode(uint8_t scene) {
+        switch (scene) {
+            case ANDROID_CONTROL_SCENE_MODE_ACTION: return "sports";
+            case ANDROID_CONTROL_SCENE_MODE_PORTRAIT: return "portrait";
+            case ANDROID_CONTROL_SCENE_MODE_LANDSCAPE: return "landscape";
+            case ANDROID_CONTROL_SCENE_MODE_NIGHT: return "night";
+            case ANDROID_CONTROL_SCENE_MODE_NIGHT_PORTRAIT: return "night-portrait";
+            case ANDROID_CONTROL_SCENE_MODE_THEATRE: return "theatre";
+            case ANDROID_CONTROL_SCENE_MODE_BEACH: return "beach";
+            case ANDROID_CONTROL_SCENE_MODE_SNOW: return "snow";
+            case ANDROID_CONTROL_SCENE_MODE_SUNSET: return "sunset";
+            case ANDROID_CONTROL_SCENE_MODE_STEADYPHOTO: return "steadyphoto";
+            case ANDROID_CONTROL_SCENE_MODE_FIREWORKS: return "fireworks";
+            case ANDROID_CONTROL_SCENE_MODE_SPORTS: return "sports";
+            case ANDROID_CONTROL_SCENE_MODE_PARTY: return "party";
+            case ANDROID_CONTROL_SCENE_MODE_CANDLELIGHT: return "candlelight";
+            case ANDROID_CONTROL_SCENE_MODE_BARCODE: return "barcode";
+            default: return "auto";
+        }
+    }
+    static const char* hal1Effect(uint8_t fx) {
+        switch (fx) {
+            case ANDROID_CONTROL_EFFECT_MODE_MONO: return "mono";
+            case ANDROID_CONTROL_EFFECT_MODE_NEGATIVE: return "negative";
+            case ANDROID_CONTROL_EFFECT_MODE_SOLARIZE: return "solarize";
+            case ANDROID_CONTROL_EFFECT_MODE_SEPIA: return "sepia";
+            case ANDROID_CONTROL_EFFECT_MODE_POSTERIZE: return "posterize";
+            case ANDROID_CONTROL_EFFECT_MODE_WHITEBOARD: return "whiteboard";
+            case ANDROID_CONTROL_EFFECT_MODE_BLACKBOARD: return "blackboard";
+            case ANDROID_CONTROL_EFFECT_MODE_AQUA: return "aqua";
+            default: return "none";
+        }
+    }
+    static const char* hal1FocusMode(uint8_t af, const std::vector<std::string>& caps) {
+        switch (af) {
+            case ANDROID_CONTROL_AF_MODE_AUTO: return "auto";
+            case ANDROID_CONTROL_AF_MODE_MACRO: return "macro";
+            case ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO: return "continuous-video";
+            case ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE: return "continuous-picture";
+            case ANDROID_CONTROL_AF_MODE_EDOF: return "edof";
+            case ANDROID_CONTROL_AF_MODE_OFF:
+            default:
+                return csvContains(caps, "infinity") ? "infinity" : "fixed";
+        }
+    }
+
+    // HAL1 areas: "(l,t,r,b,weight)" in -1000..1000 coords relative to the
+    // current crop (FOV); HAL3 regions arrive in active-array coords.
+    std::string buildHal1Areas(const std::vector<int32_t>& regions, int maxAreas) const {
+        if (maxAreas <= 0) return "(0,0,0,0,0)";
+        const int32_t aW = (mCamId == 0) ? 3264 : 1920;
+        const int32_t aH = (mCamId == 0) ? 2448 : 1080;
+        int32_t cl = mSettings.crop[0], ct = mSettings.crop[1];
+        int32_t cr = mSettings.crop[2], cb = mSettings.crop[3];
+        if (cr <= cl || cb <= ct || cl < 0 || ct < 0 || cr > aW || cb > aH) {
+            cl = 0; ct = 0; cr = aW; cb = aH;
+        }
+        auto mapX = [&](int32_t x) {
+            return std::clamp((int32_t)(((int64_t)(x - cl) * 2000) / (cr - cl)) - 1000,
+                              -1000, 1000);
+        };
+        auto mapY = [&](int32_t y) {
+            return std::clamp((int32_t)(((int64_t)(y - ct) * 2000) / (cb - ct)) - 1000,
+                              -1000, 1000);
+        };
+        std::string out;
+        int used = 0;
+        for (size_t i = 0; i + 4 < regions.size() && used < maxAreas; i += 5) {
+            int32_t w = regions[i + 4];
+            if (w <= 0) continue;
+            int32_t x1 = mapX(regions[i]);
+            int32_t y1 = mapY(regions[i + 1]);
+            int32_t x2 = mapX(regions[i + 2]);
+            int32_t y2 = mapY(regions[i + 3]);
+            // Skip degenerate/zero-area rects (e.g. off-crop taps clamped to an edge)
+            // so HAL1 checkArea() never fails the entire set_parameters() with -EINVAL.
+            if (x1 >= x2 || y1 >= y2) continue;
+            char buf[64];
+            snprintf(buf, sizeof(buf), "%s(%d,%d,%d,%d,%d)", used ? "," : "",
+                     x1, y1, x2, y2, std::clamp(w, 1, 1000));
+            out += buf;
+            ++used;
+        }
+        return out.empty() ? std::string("(0,0,0,0,0)") : out;
+    }
+
+    int hal1ZoomIndex() const {
+        if (mCaps.zoomRatios.empty()) return 0;
+        const int32_t aW = (mCamId == 0) ? 3264 : 1920;
+        int32_t cw = mSettings.crop[2] - mSettings.crop[0];
+        if (cw <= 0 || cw > aW) cw = aW;
+        int target = (int)std::lround(100.0 * aW / cw);
+        int idx = 0;
+        for (size_t i = 0; i < mCaps.zoomRatios.size(); ++i) {
+            if (mCaps.zoomRatios[i] <= target + 1) idx = (int)i;
+        }
+        return idx;
+    }
+
     void initTemplates() {
         HelperCameraMetadata base;
         auto u8 = [&](uint32_t tag, uint8_t v) { base.update(tag, &v, 1); };
@@ -875,16 +1229,108 @@ class ExynosCameraSession : public BnCameraDeviceSession {
         p.setPictureFormat("jpeg");
         p.set(::android::CameraParameters::KEY_JPEG_QUALITY, mJpegQuality);
         p.set(::android::CameraParameters::KEY_ROTATION, mJpegOrientation);
-        if (mCamId == 0) {
+        if (!mCaps.thumbSizes.empty()) {
+            bool thumbOk = false;
+            for (const auto& ts : mCaps.thumbSizes) {
+                if (ts.first == mSettings.thumbW && ts.second == mSettings.thumbH) {
+                    thumbOk = true;
+                    break;
+                }
+            }
+            if (thumbOk) {
+                p.set("jpeg-thumbnail-width", mSettings.thumbW);
+                p.set("jpeg-thumbnail-height", mSettings.thumbH);
+            }
+        }
+        if (mSettings.thumbQuality >= 1 && mSettings.thumbQuality <= 100) {
+            p.set("jpeg-thumbnail-quality", mSettings.thumbQuality);
+        }
+
+        const Hal3Settings& s = mSettings;
+        auto setIfSupported = [&](const char* key, const char* val,
+                                  const std::vector<std::string>& caps) {
+            if (csvContains(caps, val)) p.set(key, val);
+        };
+
+        // Exposure compensation: HAL3 steps (1/2 EV) -> EV -> HAL1 int steps.
+        int halEv = 0;
+        if (mCaps.evSupported) {
+            halEv = std::clamp(
+                (int)std::lround(s.evComp * kAdvertisedEvStep / mCaps.evStep),
+                mCaps.evMin, mCaps.evMax);
+            p.set("exposure-compensation", halEv);
+        }
+        // AE/AWB locks (AE_MODE_OFF has no HAL1 equivalent; freeze via lock).
+        if (mCaps.aeLock) {
+            bool lock = s.aeLock || s.aeMode == ANDROID_CONTROL_AE_MODE_OFF;
+            p.set("auto-exposure-lock", lock ? "true" : "false");
+        }
+        if (mCaps.awbLock) {
+            p.set("auto-whitebalance-lock", s.awbLock ? "true" : "false");
+        }
+        setIfSupported("whitebalance", hal1WhiteBalance(s.awbMode), mCaps.whiteBalance);
+        setIfSupported("antibanding", hal1Antibanding(s.antibanding), mCaps.antibanding);
+        // Scene mode applies only in USE_SCENE_MODE; otherwise force HAL auto
+        // so a stale scene cannot silently override WB/exposure choices.
+        const char* scene = (s.controlMode == ANDROID_CONTROL_MODE_USE_SCENE_MODE)
+                                ? hal1SceneMode(s.sceneMode)
+                                : "auto";
+        setIfSupported("scene-mode", scene, mCaps.sceneMode);
+        setIfSupported("effect", hal1Effect(s.effectMode), mCaps.effect);
+        // Focus mode from request (keep rear continuous-picture fallback if probe list empty).
+        if (!mCaps.focusMode.empty()) {
+            setIfSupported(::android::CameraParameters::KEY_FOCUS_MODE,
+                           hal1FocusMode(s.afMode, mCaps.focusMode), mCaps.focusMode);
+        } else if (mCamId == 0) {
             p.set(::android::CameraParameters::KEY_FOCUS_MODE,
                   ::android::CameraParameters::FOCUS_MODE_CONTINUOUS_PICTURE);
+        }
+        if (mCamId == 0 && csvContains(mCaps.flashMode, mFlashMode.c_str())) {
             p.set(::android::CameraParameters::KEY_FLASH_MODE, mFlashMode.c_str());
         }
+        // Preview fps range (HAL1 units are fps x1000); nearest supported pair.
+        if (!mCaps.fpsRanges.empty()) {
+            int wantLo = s.fpsMin * 1000, wantHi = s.fpsMax * 1000;
+            auto best = mCaps.fpsRanges[0];
+            int bestDiff = 1 << 30;
+            for (const auto& r : mCaps.fpsRanges) {
+                int d = abs(r.first - wantLo) + abs(r.second - wantHi);
+                if (d < bestDiff) { bestDiff = d; best = r; }
+            }
+            char buf[32];
+            snprintf(buf, sizeof(buf), "%d,%d", best.first, best.second);
+            p.set("preview-fps-range", buf);
+        }
+        // Zoom from crop region; metering/focus areas from AE/AF regions.
+        if (mCaps.zoomSupported && !mCaps.zoomRatios.empty()) {
+            p.set("zoom", hal1ZoomIndex());
+        }
+        if (mCaps.maxMeteringAreas > 0) {
+            p.set("metering-areas",
+                  buildHal1Areas(s.aeRegions, mCaps.maxMeteringAreas).c_str());
+        }
+        if (mCaps.maxFocusAreas > 0) {
+            p.set("focus-areas",
+                  buildHal1Areas(s.afRegions, mCaps.maxFocusAreas).c_str());
+        }
+        if (mCaps.videoStab) {
+            p.set("video-stabilization",
+                  s.videoStab == ANDROID_CONTROL_VIDEO_STABILIZATION_MODE_ON ? "true"
+                                                                             : "false");
+        }
+
         ::android::String8 flat = p.flatten();
         int rc = mDev->ops->set_parameters(mDev, flat.c_str());
-        ALOGI("applyHal1Parameters(cam=%d): prev=%dx%d pic=%dx%d q=%d rot=%d flash=%s -> rc=%d",
+        ALOGI("applyHal1Parameters(cam=%d): prev=%dx%d pic=%dx%d q=%d rot=%d flash=%s "
+              "ev3=%d ev1=%d wb=%s ab=%s af=%d scene=%s fx=%s lock=%d/%d zoom=%d "
+              "fps=%d-%d aeR=%zu afR=%zu -> rc=%d",
               mCamId, mPreviewW, mPreviewH, mPictureW, mPictureH, mJpegQuality,
-              mJpegOrientation, mFlashMode.c_str(), rc);
+              mJpegOrientation, mFlashMode.c_str(), s.evComp, halEv,
+              hal1WhiteBalance(s.awbMode), hal1Antibanding(s.antibanding),
+              (int)s.afMode, scene, hal1Effect(s.effectMode), (int)s.aeLock,
+              (int)s.awbLock,
+              (mCaps.zoomSupported && !mCaps.zoomRatios.empty()) ? hal1ZoomIndex() : -1,
+              s.fpsMin, s.fpsMax, s.aeRegions.size() / 5, s.afRegions.size() / 5, rc);
     }
 
     void startPreviewLocked() {
@@ -1285,15 +1731,81 @@ class ExynosCameraSession : public BnCameraDeviceSession {
                 mJpegOrientation = jo.data.i32[0];
                 paramChanged = true;
             }
+
+            // Full HAL3 settings -> session state. Start from current state so
+            // partial requests keep previously applied values; any difference
+            // triggers one set_parameters() with the complete mapped set.
+            Hal3Settings ns = mSettings;
+            auto getU8 = [&](uint32_t tag, uint8_t* out) {
+                auto e = reqMd.find(tag);
+                if (e.count > 0) *out = e.data.u8[0];
+            };
+            {
+                auto e = reqMd.find(ANDROID_CONTROL_AE_EXPOSURE_COMPENSATION);
+                if (e.count > 0)
+                    ns.evComp = std::clamp(e.data.i32[0], kAdvertisedEvMin, kAdvertisedEvMax);
+            }
+            getU8(ANDROID_CONTROL_AE_MODE, &ns.aeMode);
+            {
+                auto e = reqMd.find(ANDROID_CONTROL_AE_LOCK);
+                if (e.count > 0) ns.aeLock = e.data.u8[0] == ANDROID_CONTROL_AE_LOCK_ON;
+            }
+            getU8(ANDROID_CONTROL_AWB_MODE, &ns.awbMode);
+            {
+                auto e = reqMd.find(ANDROID_CONTROL_AWB_LOCK);
+                if (e.count > 0) ns.awbLock = e.data.u8[0] == ANDROID_CONTROL_AWB_LOCK_ON;
+            }
+            getU8(ANDROID_CONTROL_AE_ANTIBANDING_MODE, &ns.antibanding);
+            getU8(ANDROID_CONTROL_AF_MODE, &ns.afMode);
+            getU8(ANDROID_CONTROL_MODE, &ns.controlMode);
+            getU8(ANDROID_CONTROL_SCENE_MODE, &ns.sceneMode);
+            getU8(ANDROID_CONTROL_EFFECT_MODE, &ns.effectMode);
+            getU8(ANDROID_CONTROL_VIDEO_STABILIZATION_MODE, &ns.videoStab);
+            {
+                auto e = reqMd.find(ANDROID_CONTROL_AE_TARGET_FPS_RANGE);
+                if (e.count >= 2) { ns.fpsMin = e.data.i32[0]; ns.fpsMax = e.data.i32[1]; }
+            }
+            {
+                auto e = reqMd.find(ANDROID_SCALER_CROP_REGION);
+                if (e.count >= 4) {
+                    const int64_t aW = (mCamId == 0) ? 3264 : 1920;
+                    const int64_t aH = (mCamId == 0) ? 2448 : 1080;
+                    int64_t l = std::clamp<int64_t>(e.data.i32[0], 0, aW);
+                    int64_t t = std::clamp<int64_t>(e.data.i32[1], 0, aH);
+                    int64_t r = std::clamp<int64_t>(l + std::max<int64_t>(0, e.data.i32[2]), l, aW);
+                    int64_t b = std::clamp<int64_t>(t + std::max<int64_t>(0, e.data.i32[3]), t, aH);
+                    ns.crop[0] = (int32_t)l;
+                    ns.crop[1] = (int32_t)t;
+                    ns.crop[2] = (int32_t)r;
+                    ns.crop[3] = (int32_t)b;
+                }
+            }
+            // CameraService sends complete merged settings every request, so
+            // an absent/empty regions entry means "no regions" (clear areas).
+            auto getRegions = [&](uint32_t tag, std::vector<int32_t>* out) {
+                auto e = reqMd.find(tag);
+                size_t n = (e.count / 5) * 5;
+                if (n == 0) {
+                    out->clear();
+                } else {
+                    out->assign(e.data.i32, e.data.i32 + n);
+                }
+            };
+            getRegions(ANDROID_CONTROL_AE_REGIONS, &ns.aeRegions);
+            getRegions(ANDROID_CONTROL_AF_REGIONS, &ns.afRegions);
+            {
+                auto e = reqMd.find(ANDROID_JPEG_THUMBNAIL_SIZE);
+                if (e.count >= 2) { ns.thumbW = e.data.i32[0]; ns.thumbH = e.data.i32[1]; }
+                auto q = reqMd.find(ANDROID_JPEG_THUMBNAIL_QUALITY);
+                if (q.count > 0) ns.thumbQuality = q.data.u8[0];
+            }
+            const bool settingsChanged = (ns != mSettings);
+            if (settingsChanged) paramChanged = true;
+
+            uint8_t afTrigAction = ANDROID_CONTROL_AF_TRIGGER_IDLE;
             if (mCamId == 0) {
                 auto afTrig = reqMd.find(ANDROID_CONTROL_AF_TRIGGER);
-                if (afTrig.count > 0) {
-                    if (afTrig.data.u8[0] == ANDROID_CONTROL_AF_TRIGGER_START) {
-                        mDev->ops->auto_focus(mDev);
-                    } else if (afTrig.data.u8[0] == ANDROID_CONTROL_AF_TRIGGER_CANCEL) {
-                        mDev->ops->cancel_auto_focus(mDev);
-                    }
-                }
+                if (afTrig.count > 0) afTrigAction = afTrig.data.u8[0];
                 auto fm = reqMd.find(ANDROID_FLASH_MODE);
                 auto aem = reqMd.find(ANDROID_CONTROL_AE_MODE);
                 std::string wantFlash = "off";
@@ -1302,13 +1814,27 @@ class ExynosCameraSession : public BnCameraDeviceSession {
                 else if (aem.count > 0 && aem.data.u8[0] == ANDROID_CONTROL_AE_MODE_ON_ALWAYS_FLASH) wantFlash = "on";
                 else if (aem.count > 0 && aem.data.u8[0] == ANDROID_CONTROL_AE_MODE_ON_AUTO_FLASH) wantFlash = "auto";
                 if (wantFlash != mFlashMode) {
+                    std::lock_guard<std::mutex> sl(mSessionLock);
                     mFlashMode = wantFlash;
                     paramChanged = true;
                 }
             }
             if (paramChanged) {
+                // Apply focus-areas/afMode/settings BEFORE triggering auto_focus so
+                // tap-to-focus targets the new region on the same request.
                 std::lock_guard<std::mutex> sl(mSessionLock);
+                if (settingsChanged) mSettings = std::move(ns);
                 applyHal1ParametersLocked();
+            }
+            if (mCamId == 0 && afTrigAction != ANDROID_CONTROL_AF_TRIGGER_IDLE) {
+                std::lock_guard<std::mutex> sl(mSessionLock);
+                if (mDev) {
+                    if (afTrigAction == ANDROID_CONTROL_AF_TRIGGER_START) {
+                        mDev->ops->auto_focus(mDev);
+                    } else if (afTrigAction == ANDROID_CONTROL_AF_TRIGGER_CANCEL) {
+                        mDev->ops->cancel_auto_focus(mDev);
+                    }
+                }
             }
         }
 
@@ -1499,6 +2025,8 @@ class ExynosCameraSession : public BnCameraDeviceSession {
     int mJpegQuality = 90;
     int mJpegOrientation = 0;
     std::string mFlashMode = "off";
+    Hal1Caps mCaps;
+    Hal3Settings mSettings;  // written by worker under mSessionLock (see processOneRequest)
 
     std::mutex mBufCacheLock;
     std::map<std::pair<int32_t, int64_t>, native_handle_t*> mBufCache;

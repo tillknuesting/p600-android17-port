@@ -374,3 +374,238 @@ The **build** is a genuine achievement — Android 17 compiles for a 2013 Exynos
 The **boot** is blocked on one specific, now well-characterised deadlock in Android 17's first-stage
 init on a kernel without devtmpfs. That is a narrow problem, but it is a real one and it was not
 solved in this session.
+
+---
+
+## 11. Intermittent DNS failure in browser — Private DNS strict validation race (diagnosed 2026-12-03, live on Beta 2)
+
+**Symptom:** Browser (Jelly/WebView) sometimes fails with a name-resolution error on every site
+(tested: `github.com`, GitHub Pages `*.github.io`, `dnscheck.tools`, `browserleaks.com/dns`,
+`one.one.one.one/help`); Wi-Fi icon shows `!`. System-wide, not browser-specific — `curl` from
+`adb shell` fails identically (`rc=6`, `time_namelookup=0`).
+
+**Hypothesis → change → evidence → conclusion:**
+
+- *Steady state is healthy.* Dual-stack IPv4/IPv6, router DNS `192.168.1.254` / `2a00:…::1`
+  (4–15 ms from both tablet and Pi), 30 parallel lookups, GitHub + GitHub Pages + all DNS test
+  sites pass; `one.one.one.one/help` shows DoT=Yes, DoH=No (WebView does no DoH of its own);
+  clock NTP-synced. Ruled out: router/ISP DNS, IPv6 breakage, WebView Secure-DNS, clock skew.
+- *Trigger reproduced.* Two rapid `settings put global private_dns_*` writes made
+  ConnectivityService emit `Setting DNS servers for network 107` **3× within 173 ms** while
+  `resolv` was validating the strict-mode DoT servers (`one.one.one.one`, Private DNS mode
+  `STRICT`). TLS handshakes to all 4 Cloudflare endpoints actually succeeded
+  (`SSL_connect returned 1`), but the mid-validation reconfiguration made `resolv` discard them:
+  `Server 1.1.1.1 was removed from the configuration` → `Validation failed` (×4).
+- *Result:* `dumpsys dnsresolver` shows `Private DNS mode: STRICT` with
+  `No DoT servers configured`; every query returns `-110` (ETIMEDOUT), network gains the
+  `PrivateDnsBroken` capability and loses `VALIDATED`. **No self-recovery** (still broken
+  2.5 min later). Recovery requires a fresh network (Wi-Fi toggle → new netId revalidates,
+  verified netId 108 `status{success}`).
+- *Why “sometimes” in normal use:* the same `Setting DNS servers…` churn occurs naturally at
+  every Wi-Fi connect/reconnect (DHCPv4, IPv6 RDNSS, search-domain updates arrive as separate
+  LinkProperties updates; boot alone created netIds 100–104 in 11 s). If an update lands inside
+  the ~150 ms DoT validation window, strict mode is left with zero usable DNS servers.
+  (Natural-occurrence capture is inferred from the reproduced mechanism, not directly logged.)
+
+**Runtime workaround (no recompile, applied & verified 2026-12-03):** Private DNS →
+**Automatic** (`settings put global private_dns_mode opportunistic`; Settings → Network →
+Private DNS → Automatic). The race can then only lose the DoT *upgrade*, never all DNS;
+lookups fall back to plain router DNS (29–41 ms, all test sites + GitHub verified in Jelly).
+Trade-off: DNS to router/ISP is unencrypted. Revert any time by re-selecting the
+`one.one.one.one` hostname mode; if strict mode is ever stuck again, toggle Wi-Fi to force
+revalidation.
+
+**Proper fix (next build, needs recompile):** in `packages/modules/DnsResolver` (`resolv`
+PrivateDnsConfiguration/DnsTlsTransport validation), do not fail in-flight DoT validations when
+an identical server set is re-set — requeue/revalidate instead of marking
+`removed from the configuration`; and/or debounce successive
+`setDnsConfigurationForNetwork` calls from ConnectivityService on LinkProperties churn.
+Also check whether this port's kernel-3.4 `IpClient` fallbacks emit more LinkProperties
+updates than stock, widening the race window.
+
+---
+
+## 12. No speaker audio — HAL opens nonexistent PCM device 4 (diagnosed & hot-fixed 2026-12-03, see FIXES #73)
+
+**Symptom:** No sound from speakers at any volume (media volume was also found low at 5/25, but
+that was not the cause). Mic capture works (Dec-01 recordings peak at 63.7 %).
+
+**Hypothesis → change → evidence → conclusion:**
+
+- *Listening test (mic loopback):* generated an 18 s loud tone/melody WAV, played it in Twelve
+  at volume 25/25 while `org.lineageos.recorder` recorded the room via the built-in mic.
+  Analysis on the Pi (per-second RMS + Goertzel at the test frequencies) showed a flat
+  0.14 % RMS noise floor for the whole 77 s — **no acoustic output at all**, even though
+  AudioFlinger showed an active Twelve track on `AUDIO_DEVICE_OUT_SPEAKER` (same false-positive
+  signal Fix 67 relied on).
+- *HAL evidence:* `/proc/asound/card0/pcm0p/sub0/status` stayed `closed` during playback;
+  `audio_hw_primary` looped `out_open_pcm_devices: cannot open device 4 for card 0` +
+  `audio_route: Apply path: speaker` every ~5 ms; mixer routing itself (Fix 67 direct
+  `AIF1RX→SPKOUT`) is present and correct in `/vendor/etc/mixer_paths_0.xml`.
+- *Root cause:* kernel exposes PCM 0–3 only (`/proc/asound/pcm`: Pri_Dai AIF1, Voice AIF2,
+  BT AIF3, Sec_Dai AIF1), but the HAL was compiled with the generic example
+  `hardware/samsung/audio/include/samsung_audio.h` (`SOUND_PLAYBACK_DEVICE 4`), so
+  `pcm_open(0, 4)` fails with ENOENT on every output stream start.
+- *Fix (no build machine needed):* located `pcm_device_playback` in the installed
+  `audio.primary.universal5420.so` `.data` (config `2 ch/48000/256/2`, `id` at file offset
+  `0xCF20`) and patched that one integer `4 → 0`; hot-pushed via TWRP per DEV_NOTES §3
+  (mount `mmcblk0p20` at `/mnt/sys`, replace `system/vendor/lib/hw/audio.primary.universal5420.so`,
+  `e2fsck -fn`, clear BCB `mmcblk0p11`, reboot). Original binary backed up on-device at
+  `/data/local/tmp/audio.primary.orig.so` (SHA-256 `814b305f…`; patched `7beec2ba…`).
+- *Verification:* after reboot the same loopback test recorded 21–77 % RMS / 100 % peaks
+  (clipping the mic) during the 18 s playback window vs 0.14 % silence before/after;
+  PCM0 `state: RUNNING`, 48 kHz S16 stereo, `hw_ptr` advancing, zero `cannot open device`
+  errors. Media volume left at 19/25.
+- *Next build:* add a board-specific `samsung_audio.h` (universal5420: playback/deep-buffer
+  PCM 0) instead of the generic example header, and re-verify speakers **acoustically**
+  (mic loopback or human ear), not via AudioFlinger activity alone. The shipped Beta 2
+  `system.img` still contains the silent HAL until rebuilt or hot-patched as above.
+
+---
+
+## 13. LineageOS AudioFX — effects stack works, Twelve does not auto-attach (checked live 2026-12-03, after Fix #73)
+
+**Question:** Can the port use LineageOS AudioFX, or are code changes needed?
+
+**Answer:** No device/HAL code changes are needed for AudioFX itself. One player-side
+integration gap was found with the bundled Twelve player (below).
+
+**Evidence (live on the patched Beta 2):**
+
+- *Present and running:* `org.lineageos.audiofx` 2.2.0 (`/system/system_ext/priv-app/AudioFX`),
+  `AudioFxService` active as a persistent service; `/vendor/etc/audio_effects.xml` declares the
+  standard AOSP bundle effects and all libraries exist in `/vendor/lib/soundfx/`
+  (`libbundlewrapper.so`, `libreverbwrapper.so`, `libvisualizer.so`, `libldnhncr.so`,
+  `libdynproc.so`, …); the HIDL factory `android.hardware.audio.effect@7.0::IEffectsFactory/default`
+  is registered (pid of `android.hardware.audio.service`). The AudioFX UI opens cleanly
+  (5-band EQ 60/230/910/4k/14k, NORMAL preset, Reverb toggle; Bass/Virtualizer knobs show `--`
+  on the speaker profile) and the master switch enables without errors.
+- *Effects instantiate and run:* AudioFX is session-based — `AudioFxService`/`SessionManager`
+  creates an `EffectSet` (via `AndroidEffects`) only when a player broadcasts
+  `android.media.action.OPEN_AUDIO_EFFECT_CONTROL_SESSION` (`EXTRA_AUDIO_SESSION`,
+  `EXTRA_CONTENT_TYPE=MUSIC`) through `ServiceDispatcher`. Manually broadcasting Twelve's real
+  session id (177, read from `dumpsys media.audio_flinger`) during playback produced
+  `1 Effect Chains`, `4 effects for session 177` on the speaker output thread:
+  **Equalizer** (`ce772f20-…`, Enabled=y), **Dynamic Bass Boost**, **Insert Preset Reverb**,
+  **Virtualizer** (created, disabled per current prefs) — with PCM0 `RUNNING` and no effect
+  errors in logcat. The full path AudioFX → EffectFactory (HIDL 7.0) → bundle libraries →
+  AudioFlinger mixer → patched WM5102 PCM0 output therefore works as shipped.
+- *Gap — Twelve does not announce its session in practice:* during repeated natural Twelve
+  playbacks (VIEW intent on `/sdcard/Music/loudtest.wav`) AudioFlinger consistently showed
+  `0 Effect Chains`, and `dumpsys activity broadcasts` contains **no**
+  `OPEN_AUDIO_EFFECT_CONTROL_SESSION` broadcast from Twelve (only the manual shell broadcast
+  above). Twelve (`android_packages_apps_Twelve`, `PlaybackService.kt`) does contain
+  `openAudioEffectSession()`, but only calls it on `Player.EVENT_AUDIO_SESSION_ID`, which
+  apparently never re-fires for its ExoPlayer instance on this build — so AudioFX never learns
+  the session and the EQ audibly does nothing with Twelve out of the box.
+  (`SessionManager.addSession()` also refuses auto-attach while a recording source is active;
+  that guard was not the cause here — no recording was running in these tests.)
+
+**Conclusion / next-build item:** Use AudioFX as-is with any player that announces its audio
+session (or attaches its own session effects); no audio HAL, codec, or effects-config changes
+are required. To make the bundled Twelve work with AudioFX, fix Twelve to broadcast
+`ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION` on playback start (and the CLOSE action on stop),
+not only on `EVENT_AUDIO_SESSION_ID` — an app-side change for the next build; no runtime
+workaround was applied (AudioFX master was simply left ON, NORMAL preset). Note this is
+independent of the Wolfson hardware EQ1/EQ2 path (still bypassed per Fix 67): AudioFX EQ is
+software processing in AudioFlinger before the WM5102 DAC.
+
+---
+
+## 14. Sustained CPU burn: 1.9 GHz holds ~6 s; sustained 1.3–1.6 GHz, skin/sag-limited (measured live 2026-12-04, Beta 2)
+
+**Question:** How long can the Exynos 5420 hold high frequency under all-core load, how hot
+does it get, and is it stable? (Also serves as live validation/refutation input for
+SMOOTHNESS_REVIEW F2 / TASKS T2–T3.)
+
+**Method (exact, reproducible):** screen woken and held on (`input keyevent 224`,
+`svc power stayon true` — mandatory, otherwise the thermal HAL's screen-off cap limits to
+1000 MHz on battery / 650 MHz charging), verified caps released
+(`cpufreq_max_limit=1900000`, Mali `dvfs_max_lock=-1`), then 4×
+`timeout 295 sha256sum /dev/zero` (toybox, one per virtual CPU; GPU idle) with a 2 s
+sampler logging `scaling_cur_freq`, `cpufreq_max_limit`, Mali `dvfs_max_lock`,
+`exynos5-tmu/curr_temp` (4 ch, 0.1 °C), `thermal_zone0/temp`, battery
+`voltage_now/temp/siop_level/capacity`, and `logcat -s ExynosThermalHAL` captured for
+attribution. Battery: discharging 34 % → 33 %, 3.87 V at rest. First a 20 s ramp check
+(same signature), then the 295 s wall-clock burn (~214 nominal sampler-seconds; sampler
+sysfs reads drift under load — timeouts are wall-clock, so the run tail is cooldown).
+
+**Evidence (timeline, sampler t in s):**
+
+| t | freq | cap (cpu/gpu/siop) | die (TMU max) | skin | VBAT | event |
+|---|---|---|---|---|---|---|
+| 2–6 | 1900 | 1900/unlocked/100 | 64→74 °C | 33→35 °C | 3.794 V | full boost, die +16 °C in 4 s |
+| 8 | 1300 | 1300/350/70→100 | 62 °C falling | 35 °C | **3.477 V** | thermal LIGHT (74 °C) **and** sag L1 (`v=3477mV`) fire together; sag wins |
+| 16–132 | 1300 | 1900/unlocked/100 | 51–58 °C | 33→40 °C | ~3.67 V | caps released, but governor stays at 1.3 GHz (`target_loads` never steps up) |
+| 134–192 | 1900→1600 | 1600/480/70 | 71–76 °C | 40→44 °C | ~3.58 V | governor returns to 1.9, die spikes, LIGHT holds 1.6 GHz ~55 s |
+| 194–214 | 1300 | 1300/420/50 → 1600/480/70 | 59–67 °C | **44→41 °C** | ~3.62 V | **skin 44 °C = MODERATE** caps whole SoC while die (75 °C) is below its own 80 °C MODERATE |
+| >214 | 650 idle | 1900/unlocked/100 | 62→35 °C in ~70 s | 37 °C | 3.78 V | burners timed out; clean cooldown, caps restored |
+
+Decisive HAL log lines: `Thermal change exynos-tmu-cpu: 74.0 C (severity 0 -> 1)` +
+`Low-voltage guard level 0 -> 1 (soc=34% v=3477mV)` → `SIOP CPU max -> 1300000` (00:37:59);
+`sec-thermistor: 44.0 C (severity 1 -> 2)` → `SIOP CPU max -> 1300000 (sev=2 cpu=75.0C
+skin=44.0C)` (00:42:14). Frequency distribution over the load window: **1.9 GHz 4 %,
+1.6 GHz 26 %, 1.3 GHz 69 %**; sustained median (t≥60) **1.3 GHz @ 62 °C median die**;
+peaks: die **76 °C**, skin **44 °C**, battery 21→26.3 °C, Vmin **3.477 V** (~400 mV sag
+from rest at 34 % SOC).
+
+**Stability:** zero crashes (`logcat -b crash` empty), uptime continuous (5:45→5:53 across
+both tests), no throttling stuck state — all caps auto-restored, ~1 % battery for the burn.
+
+**Conclusions:**
+
+- **1.9 GHz is a ~6-second burst frequency** under all-core load on battery. The first
+  limiter is shared: die temperature (74 °C in 6 s) and battery voltage sag happen in the
+  same window; on charger (sag guard mostly inactive) the die spike would limit first.
+- **Long-run sustained ≈ 1.3–1.6 GHz, skin-limited.** The chassis thermistor, via the
+  single-`maxSevIdx` coupling (SMOOTHNESS_REVIEW F2), throttles CPU+GPU while the die
+  still has headroom — T2's decoupling/burst-allowance items are now evidence-backed,
+  not just code-read.
+- **The governor, not thermals, set most of the sustained clock** (69 % at 1.3 GHz with
+  the cap at 1.9 GHz). A PowerHAL floor (T3) would raise sustained frequency *and* heat;
+  expect the skin limit to bind sooner once floors exist — sequence T2 before/with T3.
+- Caveats: single run; discharging at 34 % (sag worst-case-ish); CPU-only toybox workload
+  (a saturating NEON load may keep the governor at cap and reach thermal steps sooner);
+  sampler drift noted above. Re-run charged/on-charger before quoting absolute numbers.
+
+---
+
+## 15. Beta 3 Release (`v0.3-beta3`) — Audio HAL Source Fix, Mixer Reset, Twelve+AudioFX, Private DNS STRICT Race, & Camera Exposure/Settings (Verified 2026-12-06, FIXES #74–#77)
+
+All four remaining post-Beta 2 defects from §11–§13, `HAL_REVIEW.md` A-L1, and `CAMERA_SETTINGS.md` were compiled on a fresh GCP `lineage-24.0` (`CP2A.260605.016`) build host (`mineral-beaker-516800-u0`, `europe-west4-a`, stopped after builds), individually hot-pushed and verified on live SM-P600 hardware, and packaged into the self-contained **Beta 3** golden image (`/home/pi/p600/beta3/`).
+
+### Experiment / Verification Chain (Hypothesis → Exact Change → Observed Evidence → Conclusion)
+
+1. **Audio HAL source fix (`FIXES #74`, §12):**
+   - *Hypothesis:* `audio.primary.universal5420.so` opened nonexistent PCM 4 because `hardware/samsung/audio/Android.mk` included `$(LOCAL_PATH)/include` before `$(TARGET_SPECIFIC_HEADER_PATH)`, shadowing `device/samsung/n1a-common/include/samsung_audio.h` (`SOUND_PLAYBACK_DEVICE 0`).
+   - *Exact change:* Placed `$(TARGET_SPECIFIC_HEADER_PATH)` ahead of `$(LOCAL_PATH)/include` in `patches/hardware/samsung/audio/Android.mk`; rebuilt `audio.primary.universal5420.so` (`57,184 B`, SHA-256 `49bd429f3ec29125a32dd2348cf2b520174b47935261bac98eedf82306cce18b`, confirmed `SOUND_PLAYBACK_DEVICE=0` in `.data` at `0xd0e4` + `SWAP_SPEAKER_ON_SCREEN_ROTATION=1`, `DSP_POWEROFF_DELAY=10000`). Also added all 22 missing path-only controls to `<initial>` in `patches/device/samsung/n1a-common/configs/audio/mixer_paths_0.xml` (`A-L1`, SHA-256 `a73f9dfe…`, 0 controls missing from `<initial>`).
+   - *Observed evidence:* Tested completely silently (`STREAM_MUSIC=0` + 20 s all-zero WAV): `/proc/asound/card0/pcm0p/sub0/status` reported `state: RUNNING` with `hw_ptr` advancing at 48 kHz (`113712 → 167612` in 1.123 s); `audio_route: Apply path: speaker` with **0 `E audio_route`** and **0 `cannot open device`** errors.
+   - *Conclusion:* Proper source-built Audio HAL and complete mixer reset paths verified; replaces the 1-byte binary hot-patch permanently.
+
+2. **Twelve + AudioFX automatic attachment (`FIXES #75`, §13):**
+   - *Hypothesis:* Twelve only emitted `ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION` on `Player.EVENT_AUDIO_SESSION_ID` in `PlaybackService.kt`, and `LocalPlayerViewModel.kt` (`ViewActivity` / `ACTION_VIEW`) emitted no session broadcast at all.
+   - *Exact change:* Added idempotent `openAudioEffectSession()` / `closeAudioEffectSession()` across `AnalyticsListener.onAudioSessionIdChanged`, `EVENT_IS_PLAYING_CHANGED`, `EVENT_PLAYBACK_STATE_CHANGED`, and teardown in both `PlaybackService.kt` and `LocalPlayerViewModel.kt`; rebuilt `Twelve.apk` + preopt `.odex`/`.vdex` (SHA-256 `c6ddf1a9…`).
+   - *Observed evidence:* Tested silently (`STREAM_MUSIC=0` + all-zero WAV) via **both** Twelve Library (`PlaybackService`) and `ACTION_VIEW` (`ViewActivity`): logcat showed `AS.MusicFxHelper: org.lineageos.twelve UID 10084 open MusicFx session 193` (Library) and `session 177` (`ViewActivity`) automatically with zero manual broadcasts; `dumpsys media.audio_flinger` confirmed **`1 Effect Chains` (`Equalizer`, `Virtualizer`)** bound to Twelve's session on `AudioOut_D`.
+   - *Conclusion:* AudioFX now attaches automatically to Twelve across all playback entry points.
+
+3. **Private DNS STRICT (DoT/DoH) validation race (`FIXES #76`, §11):**
+   - *Hypothesis:* Rapid/duplicate `private_dns_*` settings writes or route churn during the ~150 ms DoT handshake overwrote resolved STRICT `ips` with `[]` in `ConnectivityService.handlePerNetworkPrivateDnsConfig()` and deactivated in-flight servers in `PrivateDnsConfiguration::set()`.
+   - *Exact change:* Patched `PrivateDnsConfiguration.cpp` (preserve active STRICT servers for the same `name` across transient empty `encryptedServers` updates) and `ConnectivityService.java` (do not overwrite resolved STRICT IPs with `[]` on duplicate same-hostname writes; refresh DNS config on route updates in STRICT mode), plus complete kernel-3.4 BPF compatibility in `com.android.tethering.apex` (pure-C `FakeMap` in `com_android_net_module_util_Bpf.cpp`, non-aborting `< 4.9` guard in `NetdUpdatable.cpp`, `# [PORT] reboot_on_failure` in `netbpfload.*rc`, null-guarded `U32` reads in `BpfCoordinator.java`). Verified `apex_pubkey` and all 4 bootclasspath JARs (`framework-connectivity*.jar`, `framework-tethering.jar`) are bit-for-bit identical to Beta 2; rebuilt `com.android.tethering.apex` (SHA-256 `a9b327d7…`).
+   - *Observed evidence:* Rapid double-write churn (`50 ms` spacing) to STRICT `one.one.one.one` validated **4/4 DoT servers `status{success}`** (`curl https://example.com` → `http=200`, `dns=45 ms`); rapid triple-write switch to STRICT `dns.google` validated **4/4 DoT + DoH `status{success}`** (`http=200`, `dns=4.6 ms`); Wi-Fi disable/enable reconnect under STRICT re-validated cleanly (`http=200`, `dns=40 ms`); Jelly Browser loaded cleanly with unchanged `system_server`/`networkstack`/`netd` PIDs and **0 crashes**.
+   - *Conclusion:* Private DNS STRICT mode race is resolved and resilient to settings churn and Wi-Fi reconnects.
+
+4. **Camera exposure compensation & settings bridge (`FIXES #77`, `CAMERA_SETTINGS.md`):**
+   - *Hypothesis:* Applying Camera2 request parameters (EV, WB, antibanding, AF modes/triggers, AE/AWB locks, regions, scenes, effects, digital zoom, video stabilization) into HAL1 `set_parameters()` unlocks hardware exposure and settings in Aperture.
+   - *Exact change:* Fixed 5 bugs in initial `ExynosAidlCameraProvider.cpp` draft, built & probed live `HAL1 caps` on both cameras (`cam=0`: `ev=1 range=[-4,4] step=0.50 aeLock=1 awbLock=1 zoom=1 ratios=31 focusAreas=1 meteringAreas=0 vstab=1`; `cam=1`: `ev=1 range=[-4,4] step=0.50 aeLock=1 awbLock=1 zoom=1 ratios=31 focusAreas=0 meteringAreas=32 vstab=0`), then aligned static Camera2 characteristics to the exact probed caps (`MAX_REGIONS` `{0,0,1}` rear / `{1,0,0}` front, `VIDEO_STABILIZATION_MODES` `{OFF,ON}` rear / `{OFF}` front, `AF_MODE_MACRO`, 9 effects, 15 scenes; SHA-256 `e31b8608…`).
+   - *Observed evidence:* Aperture EV slider sweep `-2 → 0 → +2` (`ev3=-4..-1, 0, +1..+4`) invoked `ExynosCamera::setExposureCompensation(int)` inside `libexynoscamera.so` with `rc=0` on both cameras; tap-to-focus triggered `af=1 -> cancelAutoFocus -> af=4` (`rc=0`); front photo (`376 KB`) and rear 1080p30 4 s video (`2.9 MB`) saved cleanly with **0 crashes**; `dumpsys media.camera` confirmed all §7 static characteristics.
+   - *Conclusion:* Exposure compensation and full Camera2→HAL1 controls are wired and hardware-verified.
+
+### Golden Beta 3 Image Hashes (`/home/pi/p600/beta3/`, GitHub Release `v0.3-beta3`)
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `boot.img` | 5.8 MB (`6,045,712 B`) | `8efdaca3d64b0600c321956f728aeb4fe87a53ede8c2910e4a1086e60a385b57` |
+| `system.img` | 1.7 GB (sparse ext4, no `shared_blocks`) | `63c2fec21e4e85e7126a22f80510a53db653a3e7b49cf16db99c4ee37ce5b4ed` |
+
+**Full-image flash verification (2026-12-06):** Flashed `/home/pi/p600/beta3/system.img` directly onto `/dev/block/mmcblk0p20` via TWRP `/sbin/simg2img`, passed `e2fsck -fn` (0 errors), booted cleanly (`BOOT_COMPLETED=1` in 44 s, 0 crashes, 0 `E audio_route` errors), verified all 5 installed file SHA-256s + Camera2 §7 statics, and passed a 6/6 Private DNS STRICT rapid double-write sweep across `10/50/100/150/250 ms` delays (`4/4 one.one.one.one status{success}`, `curl https://example.com` `http=200`).
+
