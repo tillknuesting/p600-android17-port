@@ -5,7 +5,7 @@ Port of **LineageOS 24.0 / Android 17 (`CP2A.260605.016`)** to the 2013 Samsung 
 > **Status: BETA 3 — BOOTS CLEANLY & HARDWARE-VERIFIED ON DEVICE!**
 > Cold boots to full Android 17 / LineageOS 24.0 UI in ~40–50 s with **0 crashes**, native **60.00 Hz** Exynos 5420 HWC overlays, **dual-band 2.4 + 5 GHz Wi-Fi** (full IPv4/IPv6 internet, web browsing, and **race-free Private DNS STRICT DoT/DoH**), **Bluetooth**, **GPS/GNSS**, **S-Pen Direct Mode + multi-layer palm rejection**, **Rear (8 MP) + Front (2 MP) cameras with working exposure compensation/settings, Flash/Torch, & continuous H.264/AAC video recording**, **Wolfson WM5102 stereo speakers (source-built PCM0 HAL + complete mixer reset paths), mic, and Twelve + AudioFX auto-attach**, **Vibrator/Haptics (AIDL V2)**, **IR Blaster (AIDL V1)**, **Thermal/SIOP + low-battery voltage-sag guard (AIDL V3)**, **Brightness/Auto-Brightness (AIDL V2)**, **"Never" Screen Timeout (Picture Frame mode)**, and **13 sensors**.
 >
-> **Download Beta 3 (`boot.img`, `system.img`, `install-wizard.sh`):** [Releases → `v0.3-beta3`](https://github.com/tillknuesting/p600-android17-port/releases/tag/v0.3-beta3)
+> **Download Beta 3 (TWRP-flashable `.zip` or raw `boot.img` + `system.img`):** [Releases → `v0.3-beta3`](https://github.com/tillknuesting/p600-android17-port/releases/tag/v0.3-beta3)
 
 ## Screenshots (Captured Live on SM-P600 @ 2560×1600)
 
@@ -72,6 +72,7 @@ tools/              ARM assembly bring-up probes/stubs and boot.img helpers
 - **32-bit ARMv7 & OpenGL ES 3.1 only** (SoC/GPU hardware limits; no Vulkan, no 64-bit apps).
 - **Software video encoding (`c2.android.avc.encoder`)** (legacy `OMX.Exynos.*.Encoder` disabled; hardware Exynos MFC v6 decoders remain active for playback).
 - **No eBPF traffic/firewall enforcement** (kernel 3.4 lacks `__NR_bpf`; BPF map lookups safely no-op).
+- **Stock MindTheGapps 17.0.0-arm does not work out of the box** (two verified blockers: Android-9-based TWRP 3.5/3.7 leaves `ro.bionic.arch` empty so MindTheGapps' installer aborts, and MindTheGapps 17 packages Google Play Services inside an **EROFS** APEX `com.google.android.gmssystem.prodvic.apex` which Linux `3.4.113` has no driver to mount). **Recommended Google services alternative (live-verified on Beta 3):** install official [**microG**](https://github.com/microg/GmsCore/releases) (`com.google.android.gms` + `com.android.vending`) as regular user APKs + **Aurora Store** / **F-Droid** — LineageOS 24.0's built-in restricted signature spoofing passes `microG Self-Check` out of the box with zero root or `/system` edits and much lower RAM overhead on 3 GB RAM.
 - *(Fixed in Beta 3: Private DNS STRICT DoT/DoH validation race, source-built PCM0 audio HAL + complete `mixer_paths_0.xml` reset paths, Twelve + AudioFX auto-attach, and Camera2→HAL1 exposure/settings bridge — see [FIXES.md](FIXES.md) #74–#77 and [HANDOFF.md §15](HANDOFF.md).)*
 
 ## License / Provenance
