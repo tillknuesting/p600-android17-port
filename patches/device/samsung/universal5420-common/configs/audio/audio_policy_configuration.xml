@@ -23,6 +23,14 @@
                     <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
                              samplingRates="48000" channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                 </mixPort>
+                <!-- Media playback: HAL USECASE_AUDIO_PLAYBACK_DEEP_BUFFER on PCM 3
+                     (Sec_Dai wm5102-aif1-3, 480 x 8 frames ~ 80 ms). Without it all
+                     music goes through the 256 x 2 (~10.7 ms) FastMixer path, which
+                     underruns (audible ticks) on kernel 3.4 / IKS cluster switches. -->
+                <mixPort name="deep_buffer" role="source" flags="AUDIO_OUTPUT_FLAG_DEEP_BUFFER">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="48000" channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                </mixPort>
 
                 <!-- Capture(Input) Streams -->
                 <mixPort name="primary-in" role="sink">
@@ -99,15 +107,15 @@
 
             <routes>
                 <route sink="Earpiece" type="mix"
-                       sources="primary-out"/>
+                       sources="deep_buffer,primary-out"/>
                 <route sink="Speaker" type="mix"
-                       sources="primary-out"/>
+                       sources="deep_buffer,primary-out"/>
                 <route sink="Wired Headset" type="mix"
-                       sources="primary-out"/>
+                       sources="deep_buffer,primary-out"/>
                 <route sink="Wired Headphone" type="mix"
-                       sources="primary-out"/>
+                       sources="deep_buffer,primary-out"/>
                 <route sink="Dock Headset" type="mix"
-                       sources="primary-out"/>
+                       sources="deep_buffer,primary-out"/>
                 <route sink="Bt Sco" type="mix"
                        sources="primary-out"/>
                 <route sink="Bt Sco Headset" type="mix"
