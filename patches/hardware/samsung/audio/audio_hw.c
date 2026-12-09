@@ -84,6 +84,11 @@ static struct pcm_device_profile pcm_device_deep_buffer = {
         .format = PCM_FORMAT_S16_LE,
         .start_threshold = DEEP_BUFFER_OUTPUT_PERIOD_SIZE / 4,
         .stop_threshold = INT_MAX,
+        /* Like pcm_device_playback: fill silence past the written data, otherwise
+         * a quick standby/restart (e.g. track skip) replays stale ring-buffer
+         * samples as an audible pop. */
+        .silence_threshold = 0,
+        .silence_size = UINT_MAX,
         .avail_min = DEEP_BUFFER_OUTPUT_PERIOD_SIZE / 4,
     },
     .card = SOUND_CARD,
@@ -3643,6 +3648,10 @@ static int adev_open_output_stream(struct audio_hw_device *dev,
         ret = -ENOMEM;
         goto error_config;
     }
+    /* Otherwise the list is only initialised on first start; AudioFlinger
+     * queries the presentation position of a never-started (e.g. deep-buffer)
+     * output and out_get_presentation_position() walks a NULL list. */
+    list_init(&out->pcm_dev_list);
 
     if (devices == AUDIO_DEVICE_NONE)
         devices = AUDIO_DEVICE_OUT_SPEAKER;
