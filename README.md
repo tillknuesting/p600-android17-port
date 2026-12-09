@@ -31,7 +31,7 @@ Port of **LineageOS 24.0 / Android 17 (`CP2A.260605.016`)** to the 2013 Samsung 
 - **[SMOOTHNESS_REVIEW.md](SMOOTHNESS_REVIEW.md)** — Perceived-smoothness review (PowerHAL, frame pacing, thermal policy, ART, scheduling) with live-device evidence, verifier checklist, and acceptance tests for making the port feel faster.
 - **[CAMERA_SETTINGS.md](CAMERA_SETTINGS.md)** — Camera exposure/settings fix (EV, WB, locks, AF, scenes, zoom, metering areas): built, live-verified on SM-P600, and shipped in Beta 3 (Fix #77).
 - **[HANDOFF.md](HANDOFF.md)** — Complete technical status, golden image hashes, and bring-up history.
-- **[FIXES.md](FIXES.md)** — Full chronological log of all 77 numbered fixes across bionic, init, SELinux, netlink/Wi-Fi, DNS/Connectivity, Audio/Twelve, Camera, Codec2/OMX, InputFlinger, and custom AIDL HALs.
+- **[FIXES.md](FIXES.md)** — Full chronological log of all 78 numbered fixes across bionic, init, SELinux, netlink/Wi-Fi, DNS/Connectivity, Audio/Twelve, Camera, Codec2/OMX, InputFlinger, and custom AIDL HALs.
 - **[FUTURE_WORK.md](FUTURE_WORK.md)** — Mainline Linux 6.18 / 6.12 LTS kernel feasibility study for Exynos 5420 / SM-P600.
 - **[OPERATIONS.md](OPERATIONS.md)** — Build/flash harness setup and workflow notes.
 
@@ -41,7 +41,7 @@ Port of **LineageOS 24.0 / Android 17 (`CP2A.260605.016`)** to the 2013 Samsung 
 XDA_POST.md         XDA Developers release post template (BBCode / Markdown)
 DEV_NOTES.md        Hands-free TWRP flashing, debugging tricks, and kernel 3.4 port playbook
 HANDOFF.md          Full technical handoff: current Beta 3 state, evidence, architecture
-FIXES.md            All 77 numbered engineering fixes, grouped chronologically
+FIXES.md            All 78 numbered engineering fixes, grouped chronologically
 FUTURE_WORK.md      Mainline kernel feasibility analysis
 OPERATIONS.md       Build host & deployment workflow notes
 patches/            Full AOSP-path snapshots of custom AIDL HALs & Beta 1–3 source fixes

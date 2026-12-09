@@ -460,6 +460,9 @@ that was not the cause). Mic capture works (Dec-01 recordings peak at 63.7 %).
   PCM 0) instead of the generic example header, and re-verify speakers **acoustically**
   (mic loopback or human ear), not via AudioFlinger activity alone. The shipped Beta 2
   `system.img` still contains the silent HAL until rebuilt or hot-patched as above.
+  *(Done in Fix #74: the HAL now uses the board header `n1a-common/include/samsung_audio.h`.
+  That header maps the deep buffer to PCM 3 (`Sec_Dai`), not PCM 0; its period config was
+  added there in §16 / Fix #78.)*
 
 ---
 
@@ -613,3 +616,90 @@ All four remaining post-Beta 2 defects from §11–§13, `HAL_REVIEW.md` A-L1, a
 - Built `lineage-24.0-20261206-UNOFFICIAL-n1awifi-beta3.zip` via `scripts/make-twrp-zip.sh` (10 × `<=256 MiB` standard PKZIP 2.0 deflate chunks streaming directly to `SYSTEM` + `BOOT` with zero temp space, `e2fsck -fn`, stale tethering ART cache refresh, and BCB clear). Live-tested via native `twrp install` on SM-P600: completed in **68 s** (`RC=0`, `e2fsck` 0 errors), rebooted directly into Android 17 (`BOOT_COMPLETED=1` in 30 s, 0 crashes, all 5 SHA-256s verified).
 - **GApps / microG investigation (2026-12-07):** Official `MindTheGapps-17.0.0-arm-20261127_104200.zip` (323 MB) fails on SM-P600 for two verified reasons: (1) TWRP 3.5/3.7 leaves `ro.bionic.arch` empty, aborting `update-binary`, and (2) `com.google.android.gmssystem.prodvic.apex` uses an **EROFS** payload (`LZ4_0PADDING`) unsupported by kernel `3.4.113` (`/proc/filesystems` has no `erofs`). Live-tested official **microG** (`v0.3.18.252432`, `com.google.android.gms` + `com.android.vending`) installed as regular user APKs: LineageOS 24.0's built-in restricted signature spoofing passed `microG Self-Check` (`System spoofs signature` + `microG Services has correct signature` checked, 0 crashes).
 
+
+---
+
+## 16. Speaker crackle at high volume — media underruns on the low-latency output (diagnosed & runtime-fixed 2026-12-09, see FIXES #78)
+
+**Symptom:** Short, sharp ticks/crackle from the speakers during media playback, audible from
+roughly volume 15/25 upwards and most noticeable on bass-heavy content. Diagnosed on an
+SM-P601 (`n1a3g`) running this SM-P600 (`n1awifi`) build; both models have the same WM5102
+codec, kernel and audio HAL.
+
+**Hypothesis → change → evidence → conclusion:**
+
+- *Source isolation:* generated a local test WAV (tones, sweep, chord; −10.5 dBFS peak, so
+  no clipping) and played it in Twelve with nothing else running and the CPU uncapped. Ticks
+  were still audible. AudioFlinger's FastMixer `underruns` counter rose during playback, and
+  there were 0 `audio_hw_primary` errors. That rules out the network, video decode and the app.
+- *Volume vs underruns:* stepping media volume 5 → 25 in 20 s steps gave 2–8 underruns per
+  step at every volume, but ticks were audible only from ~15 upwards. The gaps exist at all
+  volumes; volume only makes them loud enough to hear.
+- *CPU dependence:* at volume 25, in 34 s sections, the counts were 20 underruns with normal
+  governor behaviour, 12 with the CPU held on the A7 cluster (650 MHz) and 6 with it held on
+  the A15 cluster (1.2–1.8 GHz). The listener ranked the sections the same way without seeing
+  the numbers. The mixer is stalled by IKS cluster switches and by the slow A7 cluster.
+- *Root cause:* `/vendor/etc/audio_policy_configuration.xml` declares only `primary-out`, so
+  all media goes through HAL `pcm_device_playback` on PCM 0: 256 × 2 frames ≈ 10.7 ms of
+  buffer, refilled by FastMixer every 5.33 ms. Stalls longer than ~10 ms empty it; the worst
+  mix cycle measured was 15–16 ms. The HAL already has a media deep-buffer profile
+  (`pcm_device_deep_buffer` on `SOUND_DEEP_BUFFER_DEVICE 3` = `/proc/asound/pcm`
+  `00-03: Sec_Dai wm5102-aif1-3`), but no policy ever enabled it, including the LineageOS 18.1
+  `universal5420-common` config this one derives from. Enabling it exposed two latent bugs:
+  (a) the HAL crash-loops with SIGSEGV every ~5 s in `out_get_presentation_position`, because
+  `out->pcm_dev_list` is only `list_init()`ed on first stream start and AudioFlinger queries
+  the idle new output (an upstream bug; the code is identical in LineageOS 18.1/20/21);
+  (b) PCM 3 rejects the HAL default of 480 × 8 frames (`out_open_pcm_devices: cannot set hw
+  params: Invalid argument`, so playback is silent) but accepts 1920 × 2, the same 80 ms total.
+- *Track-skip pop:* with (a) and (b) fixed, skipping tracks occasionally gave a faint pop at the
+  start of the next track: 4 of ~10 manual skips and 3 of 8 scripted skips (`cmd media_session
+  dispatch next`, touch sounds off). The pops coincided exactly with quick PCM 3
+  standby → restart cycles. The original primary path restarts just as often but gave 0 pops in
+  10–15 skips. A cold start after a long pause gave no pop either. Unlike
+  `pcm_device_playback`, the deep-buffer profile doesn't fill silence (`silence_size 0`), so a
+  quick restart briefly replays stale ring-buffer samples. With `silence_size = UINT_MAX` the
+  pops went away (0 of 8). Also adding stop-on-drain (`stop_threshold` = buffer size) broke
+  playback (silence after the first track), so it is not used.
+- *Verification:* with media on the deep buffer (PCM 3 `RUNNING`, `period_size 1920`,
+  `buffer_size 3840`), volume 25, CPU behaving normally: **0 underruns in 60 s** (mixer
+  `partial=0 empty=0`) vs ~20 per 34 s before. The buffer never dropped below 52 % full. The
+  listening test found no ticks and normal loudness and stereo. There were 0 crashes across
+  restarts, AudioFX (Equalizer + Virtualizer) attached to the deep-buffer session, and the
+  presentation timestamps used for A/V sync were healthy (jitter ≤ 3.1 ms). With the user's own
+  files and apps, the following were all clean by ear with 0 underruns: local 720p60 video in
+  Glimpse and NewPipe streaming at 360p/1080p (lip-sync fine); music plus touch sounds with
+  PCM 0 and PCM 3 running at the same time; Bluetooth A2DP (separate output, PCM 3 unused); and
+  5 min of playback, ~4 min of it with the screen off (CPU capped, worst buffer level still 36 %
+  full), including pause/resume, seeks and a skip.
+
+**Runtime workaround (no recompile, applied & verified 2026-12-09):** bind-mount a deep-buffer
+policy and a copy of `audio.primary.universal5420.so` binary-patched to match the proper fix
+below. The patches are a NULL-list guard in `out_get_presentation_position` (7 instructions at
+`0x8b98`) and `pcm_device_deep_buffer` at file offset `0x35e0` changed from period 480 / count 8 /
+start 120 / avail_min 120 / silence_size 0 to 1920 / 2 / 480 / 480 / `UINT_MAX`. SHA-256 changes
+`49bd429f… → 67ffdd76…`. Nothing is written to `/system`, and
+a reboot reverts it:
+```bash
+adb shell 'stop audioserver; stop vendor.audio-hal
+  mount --bind /data/local/tmp/audio.primary.universal5420.patched5.so /vendor/lib/hw/audio.primary.universal5420.so
+  mount --bind /data/local/tmp/audio_policy_deep.xml /vendor/etc/audio_policy_configuration.xml
+  start vendor.audio-hal; start audioserver'
+```
+To revert, stop both services, `umount` both paths and start them again. Stop the services
+first; otherwise `umount` fails with "busy" and repeated mounts stack. A verified revert
+restores the original hashes.
+
+**Proper fix (next build, needs recompile):** three source changes, each independently revertible:
+(1) a `deep_buffer` mixPort (`AUDIO_OUTPUT_FLAG_DEEP_BUFFER`) in
+`device/samsung/universal5420-common/configs/audio/audio_policy_configuration.xml`, routed to
+the Earpiece/Speaker/Wired/Dock sinks (BT SCO stays on primary); (2) in `hardware/samsung/audio/audio_hw.c`,
+`list_init(&out->pcm_dev_list)` at stream creation and silence fill
+(`.silence_threshold = 0, .silence_size = UINT_MAX`) in `pcm_device_deep_buffer`, the same as
+`pcm_device_playback`; (3)
+`DEEP_BUFFER_OUTPUT_PERIOD_SIZE 1920` / `_COUNT 2` in the board header
+`device/samsung/n1a-common/include/samsung_audio.h`, with `#ifndef` defaults (480/8) added in
+`hardware/samsung/audio/audio_hw.h` so other boards are unchanged. Item (3) continues the §12
+"board-specific `samsung_audio.h`" item: Fix #74 made the HAL use that header for
+`SOUND_PLAYBACK_DEVICE`, and the deep-buffer device (PCM 3) and its period config now live
+there too. Reverting (1) alone restores exact Beta 3 behaviour. As in §12, re-verify
+acoustically after the build, not just from AudioFlinger state.
