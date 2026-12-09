@@ -163,8 +163,13 @@ enum {
 #define COMPRESS_PLAYBACK_VOLUME_MAX 0x10000 //NV suggested value
 
 #define DEEP_BUFFER_OUTPUT_SAMPLING_RATE 48000
+/* Overridable from the board's samsung_audio.h (included before this file) */
+#ifndef DEEP_BUFFER_OUTPUT_PERIOD_SIZE
 #define DEEP_BUFFER_OUTPUT_PERIOD_SIZE 480
+#endif
+#ifndef DEEP_BUFFER_OUTPUT_PERIOD_COUNT
 #define DEEP_BUFFER_OUTPUT_PERIOD_COUNT 8
+#endif
 
 #define MAX_SUPPORTED_CHANNEL_MASKS 2
 
