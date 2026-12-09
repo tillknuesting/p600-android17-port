@@ -32,6 +32,13 @@
 #define SOUND_PLAYBACK_DEVICE 0
 #define SOUND_PLAYBACK_SCO_DEVICE 2
 
+/*
+ * Deep buffer on Sec_Dai (PCM 3): hw_params rejects the HAL default of
+ * 8 periods with EINVAL; 2 x 1920 frames keeps the same 80 ms total.
+ */
+#define DEEP_BUFFER_OUTPUT_PERIOD_SIZE 1920
+#define DEEP_BUFFER_OUTPUT_PERIOD_COUNT 2
+
 /* Capture */
 #define SOUND_CAPTURE_DEVICE 0
 #define SOUND_CAPTURE_SCO_DEVICE 2
